@@ -12,10 +12,6 @@ const ACCESS_TOKEN = process.env.MD_HELLAS_TOKEN || '';
 const TRANSLATION_KEY = process.env.AZURE_TRANSLATOR_KEY || '';
 const TRANSLATION_REGION = process.env.AZURE_TRANSLATOR_REGION || '';
 const TRANSLATION_ENDPOINT = 'https://api.cognitive.microsofttranslator.com/translate';
-if (HOST !== '127.0.0.1' && HOST !== 'localhost' && !ACCESS_TOKEN) {
-  console.error('Network access requires MD_HELLAS_TOKEN. Refusing to start.');
-  process.exit(1);
-}
 const dbDir = process.env.DB_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(ROOT, 'database');
 fs.mkdirSync(dbDir, { recursive: true });
 const db = new DatabaseSync(path.join(dbDir, 'placement.db'));
@@ -42,6 +38,12 @@ const removePartner = db.prepare('DELETE FROM partners WHERE id=?');
 const addPosition = db.prepare('INSERT INTO positions(id,partnerId,title,openings,status,createdAt) VALUES (?,?,?,?,?,?)');
 const editPosition = db.prepare('UPDATE positions SET partnerId=?,title=?,openings=?,status=? WHERE id=?');
 const removePosition = db.prepare('DELETE FROM positions WHERE id=?');
+const {setupAuth} = require('./auth-server');
+const auth = setupAuth(db, ACCESS_TOKEN);
+if(!ACCESS_TOKEN && db.prepare('SELECT COUNT(*) AS n FROM users').get().n===0){
+  console.error('First-time setup requires MD_HELLAS_TOKEN. Refusing to start.');
+  process.exit(1);
+}
 const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png'};
 function send(res, code, data) {
   res.writeHead(code, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
@@ -54,7 +56,6 @@ function checkToken(req) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 function validatePartner(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid partner data');
   const result = {};
   for (const key of ['name','sector','city','contact','email']) {
     if (typeof body[key] !== 'string' || !body[key].trim() || body[key].trim().length > (key==='email' ? 254 : 120)) throw Error(`Invalid ${key}`);
@@ -64,7 +65,7 @@ function validatePartner(body) {
   return result;
 }
 function validatePosition(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.partnerId !== 'string' || !getPartner.get(body.partnerId)) throw Error('Select an existing partner');
+  if (!body || typeof body.partnerId !== 'string' || !getPartner.get(body.partnerId)) throw Error('Select an existing partner');
   if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 120) throw Error('Invalid job title');
   if (!Number.isInteger(body.openings) || body.openings < 0 || body.openings > 100000) throw Error('Openings must be an integer between 0 and 100000');
   const status = body.status || (body.openings === 0 ? 'Filled' : 'Open');
@@ -83,10 +84,26 @@ const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
+      // Public, read-only presentation data. Never publish contact details,
+      // email addresses, user accounts, or server configuration.
+      if (url.pathname === '/api/public/data') {
+        if (req.method !== 'GET') return send(res,405,{error:'Read-only public endpoint'});
+        const publicPartners=allPartners.all().map(({id,name,sector,city})=>({id,name,sector,city}));
+        const publicPositions=allPositions.all().map(({id,partnerId,title,openings,status})=>({id,partnerId,title,openings,status}));
+        return send(res,200,{partners:publicPartners,positions:publicPositions,mode:'guest'});
+      }
+      if (url.pathname.startsWith('/api/auth/')) return auth.handle(req,res,url.pathname,readBody);
+      const user = auth.current(req);
+      if(!user) return send(res,401,{error:'Sign in required'});
+      if(user.must_change && url.pathname!=='/api/i18n-config') return send(res,403,{error:'Change your temporary password first'});
+      if(req.method!=='GET') {
+        const origin=req.headers.origin;
+        if(origin && new URL(origin).host!==req.headers.host) return send(res,403,{error:'Origin denied'});
+      }
       if (url.pathname === '/api/i18n-config' && req.method === 'GET') {
         return send(res,200,{cloudEnabled:Boolean(TRANSLATION_KEY && TRANSLATION_REGION)});
       }
-      if (!checkToken(req)) return send(res, 401, {error:'Access key required or incorrect'});
+
       if (url.pathname === '/api/translate' && req.method === 'POST') {
         if (!TRANSLATION_KEY || !TRANSLATION_REGION) return send(res,503,{error:'Cloud translation has not been configured'});
         const body = await readBody(req);
@@ -119,6 +136,7 @@ const server = http.createServer(async (req,res) => {
       const [,entity,id] = parts;
       if (entity === 'data' && req.method === 'GET' && !id) return send(res,200,{partners:allPartners.all(),positions:allPositions.all()});
       if (entity === 'import' && req.method === 'POST' && !id) {
+        if(!['developer','owner'].includes(user.role)) return send(res,403,{error:'Insufficient permissions'});
         const body=await readBody(req);
         if (!Array.isArray(body.partners) || !Array.isArray(body.positions) || body.partners.length>20000 || body.positions.length>50000) return send(res,400,{error:'Invalid import data'});
         const existingPartnerIds = new Set(allPartners.all().map(x=>x.id));
@@ -126,12 +144,12 @@ const server = http.createServer(async (req,res) => {
         const pendingPartners = [];
         const pendingPositions = [];
         for(const row of body.partners) {
-          if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id || row.id.length>120) return send(res,400,{error:'Partner ID invalid'});
+          if (!row || typeof row.id !== 'string' || !row.id || row.id.length>120) return send(res,400,{error:'Partner ID invalid'});
           const data=validatePartner(row);
           if (!existingPartnerIds.has(row.id)) { pendingPartners.push({...data,id:row.id}); existingPartnerIds.add(row.id); }
         }
         for(const row of body.positions) {
-          if (!row || typeof row !== 'object' || typeof row.id!=='string' || !row.id || row.id.length>120) return send(res,400,{error:'Position ID invalid'});
+          if (!row || typeof row.id!=='string' || !row.id || row.id.length>120) return send(res,400,{error:'Position ID invalid'});
           if (!existingPartnerIds.has(String(row.partnerId))) return send(res,400,{error:'Missing partner for imported position'});
           const partnerId=String(row.partnerId);
           if(typeof row.title!=='string' || !row.title.trim() || row.title.trim().length>120) return send(res,400,{error:'Invalid imported job title'});
@@ -156,6 +174,7 @@ const server = http.createServer(async (req,res) => {
       const original = id ? (entity==='partners' ? getPartner.get(id) : getPosition.get(id)) : null;
       if (req.method!=='POST' && !original) return send(res,404,{error:'Record not found'});
       if (req.method==='DELETE') {
+        if(user.role==='employee')return send(res,403,{error:'Only administrators can delete records'});
         if(entity==='partners') removePartner.run(id); else removePosition.run(id);
         return send(res,200,{ok:true});
       }
@@ -172,7 +191,7 @@ const server = http.createServer(async (req,res) => {
       return send(res,200,entity==='partners'?getPartner.get(id):getPosition.get(id));
     }
     if(req.method!=='GET' && req.method!=='HEAD') return send(res,405,{error:'Method not allowed'});
-    const permitted = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/i18n.js':'i18n.js','/countries.js':'countries.js'};
+    const permitted = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/auth.js':'auth.js','/i18n.js':'i18n.js','/countries.js':'countries.js','/ui-v22.js':'ui-v22.js'};
     const file = permitted[url.pathname];
     if(!file) return send(res,404,{error:'Not found'});
     res.writeHead(200, {'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
@@ -180,8 +199,8 @@ const server = http.createServer(async (req,res) => {
     fs.createReadStream(path.join(ROOT,file)).pipe(res);
   } catch (err) {
     console.error(err);
-    const invalid = /Invalid|Select|Openings|too large|existing|integer|Missing partner/.test(err.message);
+    const invalid = /Invalid|Select|Openings|too large|existing|integer/.test(err.message);
     send(res,invalid?400:500,{error:invalid?err.message:'Server error'});
   }
 });
-server.listen(PORT, HOST, () => console.log(`MD HELLAS running at http://${HOST}:${PORT} (SQLite: ${path.join(dbDir, 'placement.db')})`));
+server.listen(PORT, HOST, () => console.log(`MD HELLAS running at http://${HOST}:${PORT} (SQLite: ${path.join(dbDir,'placement.db')})`));

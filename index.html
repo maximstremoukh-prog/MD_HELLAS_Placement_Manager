@@ -8,13 +8,27 @@
   <link rel="stylesheet" href="style.css">
   <script src="countries.js" defer></script>
   <script src="i18n.js" defer></script>
+  <script src="auth.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-scene" aria-hidden="true"><div class="scene-grid"></div><div class="scene-orbit scene-a"></div><div class="scene-orbit scene-b"></div><div class="scene-core">✦</div><div class="scene-node node-a"></div><div class="scene-node node-b"></div></div>
+    <div class="auth-layout"><div class="auth-story"><span class="scene-tag">MD HELLAS / 02.02</span><h2>Make every placement <em>count.</em></h2><p>Organise partner companies, manage opportunities and see the big picture — all in one place.</p><div class="scene-status"><span class="live-dot"></span> Secure workspace</div></div>
+    <div class="auth-card"><div class="auth-card-top"><div class="auth-logo">M ✦</div><button type="button" id="auth-language-button" class="language-button" aria-controls="language-popover" aria-expanded="false">🌐 <span id="auth-language-current" data-no-translate>English</span> ⌄</button></div><h1>MD HELLAS</h1><p class="auth-subtitle">Placement Manager · Secure workspace</p>
+    <form id="auth-form"><h2 id="auth-heading">Sign in</h2><p id="auth-message" role="alert"></p>
+      <label id="setup-key-label" hidden>Server setup key<input id="auth-setup-key" type="password" autocomplete="off"></label>
+      <label id="auth-name-label" hidden>Full name<input id="auth-name" autocomplete="name"></label>
+      <label>Email<input id="auth-email" type="email" required autocomplete="username"></label>
+      <label for="auth-password">Password</label><div class="password-wrap"><input id="auth-password" type="password" required autocomplete="current-password" minlength="12" maxlength="128"><button type="button" id="password-visibility" aria-label="Show password" aria-pressed="false">◉</button></div><div id="password-meter" hidden><div class="meter-track"><span id="meter-fill"></span></div><small id="meter-label">12+ characters required</small></div>
+      <button class="auth-submit" type="submit" id="auth-submit">Sign in</button>
+      <button class="guest-entry" type="button" id="guest-entry">👁 Continue as visitor · View only</button>
+      <p class="guest-entry-note">Visitors can browse public company and vacancy information without an account. Editing requires staff sign-in.</p>
+    </form></div></div></div>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application sidebar">
       <div class="brand"><span class="brand-icon">M<span>✦</span></span><div><strong>MD HELLAS</strong><small>PLACEMENT MANAGER</small></div></div>
-      <div class="side-caption">WORKSPACE</div>
+      <div class="side-caption">WORKSPACE</div><div id="auth-person" class="auth-person"></div><button id="auth-users-nav" type="button" class="nav-btn" hidden>♙ Team access</button><button id="auth-password-nav" type="button" class="nav-btn">⚿ Change password</button><button id="auth-logout" type="button" class="nav-btn">↪ Sign out</button><button id="guest-login" type="button" class="nav-btn" hidden>🔐 Staff sign in</button>
       <nav class="menu" aria-label="Main navigation">
         <button type="button" class="nav-btn active" data-page="dashboard" aria-current="page"><span class="nav-symbol">◈</span> Dashboard</button>
         <button type="button" class="nav-btn" data-page="partners"><span class="nav-symbol">▦</span> Partners</button>
@@ -25,15 +39,19 @@
       <div class="sidebar-footer">MD HELLAS <span>© 2026</span></div>
     </aside>
 
-    <div class="app-content">
+    <div class="app-content"><div class="visitor-bar" id="visitor-bar" hidden><span>👁 Visitor mode — public information only · Read-only</span><button type="button" id="visitor-sign-in">Staff sign in →</button></div>
       <header class="topbar"><div class="breadcrumbs">WORKSPACE <span>/</span> <strong id="current-page-label">Dashboard</strong></div><div class="topbar-right"><div id="language-selector" class="language-selector">
-        <button id="language-button" class="language-button" type="button" aria-haspopup="true" aria-controls="language-popover" aria-expanded="false">🌐 <span id="language-current">English</span> <span aria-hidden="true">⌄</span></button>
-        <div class="language-menu" id="language-popover" hidden>
-          <div class="language-menu-head"><div><strong>🌍 Countries & languages</strong><p>Choose a country and its main language</p></div><button type="button" id="language-close" aria-label="Close languages">✕</button></div>
-          <div class="quick-languages" aria-label="Quick language selection"><span class="quick-languages-title">POPULAR LANGUAGES</span><div class="quick-language-buttons"><button type="button" data-quick-lang="en" aria-pressed="false">🇬🇧 English</button><button type="button" data-quick-lang="de" aria-pressed="false">🇩🇪 Deutsch</button><button type="button" data-quick-lang="el" aria-pressed="false">🇬🇷 Ελληνικά</button><button type="button" data-quick-lang="ru" aria-pressed="false">🇷🇺 Русский</button><button type="button" data-quick-lang="uk" aria-pressed="false">🇺🇦 Українська</button><button type="button" data-quick-lang="pl" aria-pressed="false">🇵🇱 Polski</button><button type="button" data-quick-lang="bg" aria-pressed="false">🇧🇬 Български</button><button type="button" data-quick-lang="fr" aria-pressed="false">🇫🇷 Français</button><button type="button" data-quick-lang="zh" aria-pressed="false">🇨🇳 中文</button><button type="button" data-quick-lang="ar" aria-pressed="false">🇸🇦 العربية</button><button type="button" data-quick-lang="es" aria-pressed="false">🇪🇸 Español</button><button type="button" data-quick-lang="it" aria-pressed="false">🇮🇹 Italiano</button><button type="button" data-quick-lang="tr" aria-pressed="false">🇹🇷 Türkçe</button><button type="button" data-quick-lang="ro" aria-pressed="false">🇷🇴 Română</button></div></div><input type="search" id="language-search" placeholder="Search countries or languages..." aria-label="Search languages" autocomplete="off">
+        <button id="language-button" class="language-button" type="button" aria-haspopup="true" aria-controls="language-popover" aria-expanded="false">🌐 <span id="language-current" data-no-translate>English</span> <span aria-hidden="true">⌄</span></button>
+        <div class="language-menu" id="language-popover" role="dialog" aria-label="Languages" hidden>
+          <div class="language-menu-head"><div><strong>Languages</strong><p>Choose your interface language</p></div><button type="button" id="language-close" aria-label="Close languages">✕</button></div>
+          <input type="search" id="language-search" placeholder="Search languages..." aria-label="Search languages" autocomplete="off">
           <small id="country-count"></small><div id="language-results" class="language-results"></div>
-          <p id="language-note" class="language-note" role="status">14 languages work offline. Other languages require a configured translation service.</p>
-        </div></div><span class="top-pill"><i></i> Connected to SQLite</span><span class="date-label" id="today-label"></span></div></header>
+          <p id="language-note" class="language-note" role="status">Language selection is saved on this computer.</p>
+        </div></div><button type="button" id="theme-toggle" class="language-button" aria-label="Change theme" title="Change theme">☾</button><span class="top-pill"><i></i> Connected to SQLite</span><span class="date-label" id="today-label"></span></div></header>
+      <div id="team-panel" class="auth-panel" hidden><h2>Team access</h2><p>Create staff accounts and disable access when needed. Temporary passwords must be changed on first login.</p>
+  <form id="create-user-form" class="auth-inline-form"><input name="name" placeholder="Full name" required minlength="2"><input name="email" placeholder="Email" type="email" required><select name="role" id="new-user-role"></select><input name="password" placeholder="Temporary password (12+ chars)" type="password" minlength="12" required autocomplete="new-password"><button type="submit">Create account</button></form>
+  <p id="team-feedback" role="status"></p><div id="users-table"></div></div>
+  <div id="change-password-panel" class="auth-panel" hidden><h2>Change password</h2><form id="change-password-form" class="auth-inline-form"><input name="oldPassword" type="password" placeholder="Current password" required><input name="newPassword" type="password" placeholder="New password (12+ chars)" minlength="12" required><button>Save new password</button></form><p id="password-feedback" role="status"></p></div>
       <div id="server-banner" class="server-banner" hidden role="alert"></div><main>
         <section id="dashboard-page" class="page">
           <div class="hero"><div class="hero-copy"><span class="eyebrow">✦ PLACEMENT CONTROL CENTER</span><h1>Make every placement <em>count.</em></h1><p>Organise partner companies, manage opportunities and see the big picture — all in one place.</p><div class="hero-actions"><button type="button" class="button light-button" data-go="partners">+ Add Partner</button><button type="button" class="button ghost-button" data-go="positions">Explore Positions ↗</button></div></div><div class="hero-art" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="hero-glyph">✳</span><span class="art-badge">MD / 26</span></div></div>
@@ -69,6 +87,7 @@
       <footer class="content-footer">MD HELLAS <span>✦</span> Placement Manager <span>·</span> Designed for focused work</footer>
     </div>
   </div>
+  <script src="ui-v22.js" defer></script>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

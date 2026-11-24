@@ -5,54 +5,28 @@
 const $ = (id) => document.getElementById(id);
 let partners = [];
 let positions = [];
-let accessToken = sessionStorage.getItem('md-hellas-key') || '';
 let requesting = false;
-let connectionAvailable = false;
-function setConnectionStatus(connected) {
-  connectionAvailable = connected;
-  const badge = document.querySelector('.top-pill');
-  if (!badge) return;
-  badge.classList.toggle('disconnected', !connected);
-  badge.lastChild.textContent = connected ? ' Connected to SQLite' : ' Database offline';
-}
-
-
 async function api(method, resource, data) {
-  const options = { method, headers: { 'X-App-Token': accessToken } };
-  if (data !== undefined) {
-    options.headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(data);
-  }
-  let response = await fetch('/api/' + resource, options);
-  if (response.status === 401) {
-    const key = window.prompt('Enter the MD HELLAS server access key:');
-    if (key === null) throw Error('Access key is required');
-    accessToken = key;
-    sessionStorage.setItem('md-hellas-key', key);
-    options.headers['X-App-Token'] = key;
-    response = await fetch('/api/' + resource, options);
-  }
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(body.error || `Server error (${response.status})`);
+  const options={method,credentials:'same-origin',headers:{}};
+  if(data!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
+  if(window.MDHAuth?.guest && method!=='GET') throw Error('Visitor mode is read-only. Please sign in.');
+  const response=await fetch('/api/'+(window.MDHAuth?.guest && resource==='data'?'public/data':resource),options);
+  const body=await response.json().catch(()=>({}));
+  if(response.status===401){ window.MDHAuth?.show(); throw Error('Session expired. Sign in again.'); }
+  if(!response.ok)throw Error(body.error||`Server error (${response.status})`);
   return body;
 }
 async function loadFromServer() {
-  if (requesting) return;
-  requesting = true;
   try {
     const data = await api('GET', 'data');
     partners = Array.isArray(data.partners) ? data.partners : [];
     positions = Array.isArray(data.positions) ? data.positions : [];
     $('server-banner').hidden = true;
-    setConnectionStatus(true);
     refresh();
   } catch (error) {
-    setConnectionStatus(false);
     $('server-banner').textContent = 'Could not connect to shared SQLite database: ' + error.message + '. Run node server.js and open http://localhost:3000.';
     $('server-banner').hidden = false;
     notify(error.message, true);
-  } finally {
-    requesting = false;
   }
 }
 let editingPartnerId = null;
@@ -83,9 +57,6 @@ function partnerName(id) {
 function totalOpenings() {
   return positions.reduce((sum, item) => sum + (item.status === 'Filled' ? 0 : Math.max(0, Number(item.openings) || 0)), 0);
 }
-function openPositionCount() {
-  return positions.filter(item => item.status !== 'Filled' && Number(item.openings) > 0).length;
-}
 function make(tag, text, className) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = String(text);
@@ -115,6 +86,8 @@ const pageLabels = {
   "partners-table": "Partner Directory", "positions-table": "Position Directory", "openings-table": "Available Openings"
 };
 function showPage(name) {
+  if(window.MDHAuth?.guest && name==='partners') name='partners-table';
+  if(window.MDHAuth?.guest && name==='positions') name='positions-table';
   const destination = $(`${name}-page`);
   if (!destination) {
     console.warn(`Unknown page requested: ${name}`);
@@ -139,7 +112,7 @@ function showPage(name) {
 
 function renderCounts() {
   const values = {
-    partnersCount: partners.length, positionsCount: openPositionCount(), openingsCount: totalOpenings(),
+    partnersCount: partners.length, positionsCount: positions.length, openingsCount: totalOpenings(),
     "snapshot-partners": partners.length, "snapshot-positions": positions.length,
     "snapshot-openings": totalOpenings(), analyticsPartnersCount: partners.length,
     analyticsPositionsCount: positions.length, analyticsOpeningsCount: totalOpenings()
@@ -161,8 +134,8 @@ function renderPartners() {
       make("p", `${partner.sector || "—"} · ${partner.city || "—"}`),
       make("small", `${partner.contact || "—"} · ${partner.email || "—"}`));
     const actions = make("div", undefined, "record-actions");
-    actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(partner.id)),
-      actionButton("Delete", "delete", () => deletePartner(partner.id)));
+    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(partner.id)));
+    if(!window.MDHAuth?.guest && window.MDHAuth?.user?.role!=="employee")actions.append(actionButton("Delete", "delete", () => deletePartner(partner.id)));
     card.append(avatar, details, actions);
     target.append(card);
   }
@@ -180,8 +153,8 @@ function renderPositions() {
       make("p", `Company: ${partnerName(position.partnerId)}`),
       make("small", `${position.status === 'Filled' ? 0 : Number(position.openings) || 0} available places · ${position.status || 'Open'}`));
     const actions = make("div", undefined, "record-actions");
-    actions.append(actionButton("Edit", "edit", () => beginPositionEdit(position.id)),
-      actionButton("Delete", "delete", () => deletePosition(position.id)));
+    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPositionEdit(position.id)));
+    if(!window.MDHAuth?.guest && window.MDHAuth?.user?.role!=="employee")actions.append(actionButton("Delete", "delete", () => deletePosition(position.id)));
     card.append(avatar, details, actions);
     target.append(card);
   }
@@ -324,7 +297,7 @@ function renderTables() {
     const row = document.createElement("tr");
     [p.name, p.sector, p.city, p.contact, p.email].forEach(value => createCell(row, value));
     const actions = make("div", undefined, "table-actions");
-    actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(p.id)),
+    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(p.id)),
       actionButton("Delete", "delete", () => deletePartner(p.id)));
     createCell(row, actions);
     pTarget.append(row);
@@ -338,10 +311,10 @@ function renderTables() {
     const row = document.createElement("tr");
     createCell(row, p.title || "Untitled position");
     createCell(row, partnerName(p.partnerId));
-    createCell(row, p.status === 'Filled' ? 0 : Math.max(0, Number(p.openings) || 0));
+    createCell(row, Math.max(0, Number(p.openings) || 0));
     createCell(row, statusPill(p));
     const actions = make("div", undefined, "table-actions");
-    actions.append(actionButton("Edit", "edit", () => beginPositionEdit(p.id)),
+    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPositionEdit(p.id)),
       actionButton("Delete", "delete", () => deletePosition(p.id)));
     createCell(row, actions);
     jTarget.append(row);
@@ -490,13 +463,14 @@ function initialize() {
     partners.map(p => [p.name, p.sector, p.city, p.contact, p.email])));
   $("export-positions-csv").addEventListener("click", () => exportCsv("md-hellas-positions.csv",
     ["Job Title", "Partner", "Available Openings", "Status"],
-    positions.map(p => [p.title, partnerName(p.partnerId), p.status === 'Filled' ? 0 : p.openings, p.status])));
-  setConnectionStatus(false);
+    positions.map(p => [p.title, partnerName(p.partnerId), p.openings, p.status])));
   refresh();
   showPage('dashboard');
-  loadFromServer();
+  window.MDHReload=loadFromServer;
+  window.MDHClear=()=>{partners=[];positions=[];refresh();};
+  window.MDHAuth?.start().then(ok=>{if(ok)loadFromServer();});
   // Changes from other employees become visible without reloading the page.
-  setInterval(() => { if(!document.hidden) loadFromServer(); }, 15000);
+  setInterval(() => { if(!document.hidden && (window.MDHAuth?.user || window.MDHAuth?.guest)) loadFromServer(); }, 15000);
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize);
 else initialize();
