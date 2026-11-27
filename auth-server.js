@@ -3,7 +3,7 @@
 const {randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash} = require('node:crypto');
 const COOKIE='mdh_session';
 const SESSION_MS=7*24*60*60*1000;
-const ROLES=['developer','owner','administrator','employee'];
+const STAFF_ROLES=['owner','administrator','employee'];
 function setupAuth(db, setupKey) {
   db.exec(`CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -26,11 +26,20 @@ function setupAuth(db, setupKey) {
   const insert=db.prepare('INSERT INTO users(id,name,email,password_hash,role,must_change) VALUES(?,?,?,?,?,?)');
   const sessionInsert=db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)');
   const sessionGet=db.prepare('SELECT user_id,expires_at FROM sessions WHERE token_hash=?');
-  const log=(actor,action,target)=>db.prepare('INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(?,?,?,?)').run(randomUUID(),actor,action,target);
+  if (!db.prepare("PRAGMA table_info(audit_log)").all().some(column => column.name === "summary")) {
+    db.exec("ALTER TABLE audit_log ADD COLUMN summary TEXT");
+  }
+  const auditInsert = db.prepare('INSERT INTO audit_log(id,actor_id,action,target_id,summary) VALUES(?,?,?,?,?)');
+  const log = (actor, action, target, summary = null) => auditInsert.run(randomUUID(), actor, action, target, summary);
+  const history = db.prepare(`
+    SELECT a.id, a.action, a.summary, a.created_at AS createdAt, u.name AS actor
+    FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id
+    ORDER BY a.rowid DESC LIMIT 200
+  `);
   const safe=u=>u && {id:u.id,name:u.name,email:u.email,role:u.role,mustChangePassword:!!u.must_change};
   function cookie(req,token,maxAge) {
     const proto=String(req.headers['x-forwarded-proto']||'').split(',')[0].trim();
-    const secure=proto==='https' || (process.env.RAILWAY_ENVIRONMENT && proto!=='http');
+    const secure=proto==='https' || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME;
     return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; ${secure?'Secure; ':''}Max-Age=${maxAge}`;
   }
   function current(req) {
@@ -44,7 +53,7 @@ function setupAuth(db, setupKey) {
   function clearSession(req,res){const raw=String(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(COOKIE+'=')); if(raw)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(raw.slice(COOKIE.length+1)));res.setHeader('Set-Cookie',cookie(req,'',0));}
   const reply=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(obj));};
   function validName(s){return typeof s==='string' && s.trim().length>=2 && s.trim().length<=100;}
-  function validEmail(s){return typeof s==='string' && s.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);}
+  function validEmail(s){return typeof s==='string' && s.trim().length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());}
   function validPassword(s){return typeof s==='string' && s.length>=12 && s.length<=128;}
   function canManage(actor,role){return actor.role==='developer' || (actor.role==='owner' && ['administrator','employee'].includes(role)) || (actor.role==='administrator' && role==='employee');}
   function sameOrigin(req){const origin=req.headers.origin;if(!origin)return true;try {const host=req.headers.host;return new URL(origin).host===host;}catch{return false;}}
@@ -60,7 +69,13 @@ function setupAuth(db, setupKey) {
       if(count.get().n!==0)return reply(res,403,{error:'Setup already completed'});
       const b=await readBody(req);if(!setupKey || b.setupKey!==setupKey)return reply(res,403,{error:'Incorrect setup key'});
       if(!validName(b.name)||!validEmail(b.email)||!validPassword(b.password))return reply(res,400,{error:'Use a name, valid email, and password of 12–128 characters'});
-      const id=randomUUID();insert.run(id,b.name.trim(),b.email.trim().toLowerCase(),passwordHash(b.password),'developer',0);log(id,'initial_setup',id);
+      const id=randomUUID();
+      // Recheck in the write itself because another setup may finish while reading the request.
+      const created=db.prepare(`INSERT INTO users(id,name,email,password_hash,role)
+        SELECT ?,?,?,?, 'developer' WHERE NOT EXISTS (SELECT 1 FROM users)`)
+        .run(id,b.name.trim(),b.email.trim().toLowerCase(),passwordHash(b.password));
+      if(!created.changes)return reply(res,403,{error:'Setup already completed'});
+      log(id,'initial_setup',id);
       setSession(req,res,id);return reply(res,201,{user:safe(getUser.get(id))});
     }
     if(pathname==='/api/auth/login' && method==='POST'){
@@ -79,15 +94,21 @@ function setupAuth(db, setupKey) {
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(actor.id);setSession(req,res,actor.id);log(actor.id,'password_change',actor.id);
       return reply(res,200,{user:safe(getUser.get(actor.id))});
     }
+    if(actor.must_change)return reply(res,403,{error:'Change your temporary password first'});
     if(pathname==='/api/auth/users' && method==='GET'){
       if(!['developer','owner','administrator'].includes(actor.role))return reply(res,403,{error:'Permission denied'});
-      const rows=db.prepare('SELECT id,name,email,role,active,must_change,created_at FROM users ORDER BY created_at').all();return reply(res,200,{users:rows});
+      const privileged=actor.role==='developer';
+      const rows=db.prepare(`SELECT id,name,email,role,active,must_change,created_at FROM users ORDER BY created_at`).all()
+        .filter(row=>privileged || row.id===actor.id || canManage(actor,row.role));
+      return reply(res,200,{users:rows});
     }
     if(pathname==='/api/auth/users' && method==='POST'){
-      const b=await readBody(req);if(!ROLES.includes(b.role)||!canManage(actor,b.role))return reply(res,403,{error:'Cannot create this role'});
+      const b=await readBody(req);
+      const manager=getUser.get(actor.id);
+      if(!manager?.active || manager.must_change || !STAFF_ROLES.includes(b.role)||!canManage(manager,b.role))return reply(res,403,{error:'Cannot create this role'});
       if(!validName(b.name)||!validEmail(b.email)||!validPassword(b.password))return reply(res,400,{error:'Name, email or temporary password invalid (12+ characters)'});
       if(byEmail.get(b.email.trim()))return reply(res,409,{error:'Email is already used'});
-      const id=randomUUID();insert.run(id,b.name.trim(),b.email.trim().toLowerCase(),passwordHash(b.password),b.role,1);log(actor.id,'user_create',id);
+      const id=randomUUID();insert.run(id,b.name.trim(),b.email.trim().toLowerCase(),passwordHash(b.password),b.role,1);log(actor.id,'user_create',id,b.name.trim());
       return reply(res,201,{user:safe(getUser.get(id))});
     }
     const match=pathname.match(/^\/api\/auth\/users\/([a-f0-9-]+)$/);
@@ -97,10 +118,10 @@ function setupAuth(db, setupKey) {
       const b=await readBody(req);if(typeof b.active!=='boolean')return reply(res,400,{error:'Only active=true/false supported'});
       db.prepare('UPDATE users SET active=? WHERE id=?').run(Number(b.active),target.id);
       if(!b.active)db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
-      log(actor.id,b.active?'user_enable':'user_disable',target.id);return reply(res,200,{user:safe(getUser.get(target.id))});
+      log(actor.id,b.active?'user_enable':'user_disable',target.id,target.name);return reply(res,200,{user:safe(getUser.get(target.id))});
     }
     return reply(res,404,{error:'Not found'});
   }
-  return {current,handle,reply};
+  return {current,handle,reply,log,history};
 }
 module.exports={setupAuth};

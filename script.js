@@ -5,37 +5,58 @@
 const $ = (id) => document.getElementById(id);
 let partners = [];
 let positions = [];
-let requesting = false;
+let dataRevision = 0;
+let renderedSnapshot = null;
 async function api(method, resource, data) {
+  const user=window.MDHAuth?.user;
   const options={method,credentials:'same-origin',headers:{}};
   if(data!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data);}
   if(window.MDHAuth?.guest && method!=='GET') throw Error('Visitor mode is read-only. Please sign in.');
   const response=await fetch('/api/'+(window.MDHAuth?.guest && resource==='data'?'public/data':resource),options);
   const body=await response.json().catch(()=>({}));
-  if(response.status===401){ window.MDHAuth?.show(); throw Error('Session expired. Sign in again.'); }
+  if(response.status===401){
+    if(user && user===window.MDHAuth?.user) window.MDHAuth.expire();
+    throw Error('Session expired. Sign in again.');
+  }
   if(!response.ok)throw Error(body.error||`Server error (${response.status})`);
   return body;
 }
 async function loadFromServer() {
+  const user = window.MDHAuth?.user;
+  const guest = window.MDHAuth?.guest;
+  if (user?.mustChangePassword) return;
+  const revision = ++dataRevision;
+  const isCurrent = () => revision === dataRevision &&
+    user === window.MDHAuth?.user && guest === window.MDHAuth?.guest;
   try {
     const data = await api('GET', 'data');
-    partners = Array.isArray(data.partners) ? data.partners : [];
-    positions = Array.isArray(data.positions) ? data.positions : [];
+    if (!isCurrent()) return;
+    const nextPartners = Array.isArray(data.partners) ? data.partners : [];
+    const nextPositions = Array.isArray(data.positions) ? data.positions : [];
+    const snapshot = JSON.stringify([nextPartners, nextPositions]);
     $('server-banner').hidden = true;
-    refresh();
+    if (snapshot !== renderedSnapshot) {
+      partners = nextPartners;
+      positions = nextPositions;
+      renderedSnapshot = snapshot;
+      refresh();
+    }
+    if (!$('students-page').hidden) window.MDHStudents?.load();
+    if (!$("dashboard-page").hidden) window.MDHPlacements?.loadDashboardReminders();
   } catch (error) {
-    $('server-banner').textContent = 'Could not connect to shared SQLite database: ' + error.message + '. Run node server.js and open http://localhost:3000.';
+    if (!isCurrent()) return;
+    uiMessage($('server-banner'), 'Could not connect to shared SQLite database: {0}. Run node server.js and open http://localhost:3000.', () => translateUiError(error.message));
     $('server-banner').hidden = false;
-    notify(error.message, true);
+    notify("{0}", true, () => translateUiError(error.message));
   }
 }
 let editingPartnerId = null;
 let editingPositionId = null;
 let toastTimer;
 
-function notify(message, isError = false) {
+function notify(message, isError = false, ...args) {
   const toast = $("toast");
-  toast.textContent = message;
+  uiMessage(toast, message, ...args);
   toast.classList.toggle("error", isError);
   toast.hidden = false;
   clearTimeout(toastTimer);
@@ -44,7 +65,8 @@ function notify(message, isError = false) {
 
 function setFeedback(id, message, isError = false) {
   const element = $(id);
-  element.textContent = message;
+  if (typeof message === "function") uiMessage(element, "{0}", message);
+  else element.textContent = message;
   element.classList.toggle("error-text", isError);
 }
 
@@ -82,10 +104,13 @@ function statusPill(position) {
 }
 
 const pageLabels = {
-  dashboard: "Dashboard", partners: "Partners", positions: "Job Positions", analytics: "Analytics",
+  "student-archive": "Internship archive", placements: "Internship calendar", history: "Change history",
+  dashboard: "Dashboard", partners: "Partners", positions: "Job Positions", students: "Students / Interns", analytics: "Analytics",
   "partners-table": "Partner Directory", "positions-table": "Position Directory", "openings-table": "Available Openings"
 };
 function showPage(name) {
+  if (['students','student-archive','placements','history'].includes(name) && (!window.MDHAuth?.user || window.MDHAuth.user.mustChangePassword)) return;
+  if (name === 'history' && window.MDHAuth?.user?.role === 'employee') return;
   if(window.MDHAuth?.guest && name==='partners') name='partners-table';
   if(window.MDHAuth?.guest && name==='positions') name='positions-table';
   const destination = $(`${name}-page`);
@@ -104,9 +129,13 @@ function showPage(name) {
     else button.removeAttribute("aria-current");
   });
   $("current-page-label").textContent = pageLabels[name] || name;
-  if (name === "positions") populatePartnerOptions();
   if (name.endsWith("table")) renderTables();
   if (name === "analytics") renderAnalytics();
+  if (name === "dashboard") window.MDHPlacements?.loadDashboardReminders();
+  if (name === "student-archive") window.MDHStudentArchive?.load();
+  if (name === "placements") window.MDHPlacements?.load();
+  if (name === "history") window.MDHPlacements?.loadHistory();
+  if (name === "students") window.MDHStudents?.load();
   window.scrollTo(0,0);
 }
 
@@ -118,8 +147,8 @@ function renderCounts() {
     analyticsPositionsCount: positions.length, analyticsOpeningsCount: totalOpenings()
   };
   Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
-  $("partner-list-count").textContent = `${partners.length} records`;
-  $("position-list-count").textContent = `${positions.length} records`;
+  uiMessage($("partner-list-count"), "{0} records", partners.length);
+  uiMessage($("position-list-count"), "{0} records", positions.length);
 }
 
 function renderPartners() {
@@ -150,9 +179,21 @@ function renderPositions() {
     const avatar = make("div", "◇", "record-avatar coral-avatar");
     const details = make("div", undefined, "record-details");
     details.append(make("h3", position.title || "Untitled position"),
-      make("p", `Company: ${partnerName(position.partnerId)}`),
-      make("small", `${position.status === 'Filled' ? 0 : Number(position.openings) || 0} available places · ${position.status || 'Open'}`));
+      uiMessage(make("p"), "Company: {0}", partnerName(position.partnerId)),
+      make("small"));
+    details.lastChild.append(uiMessage(make("span"), "Open places: {0}",
+      position.status === "Filled" ? 0 : Number(position.openings) || 0),
+      " · ", uiMessage(make("span"), position.status || "Open"));
     const actions = make("div", undefined, "record-actions");
+    if (window.MDHAuth?.user && !window.MDHAuth.user.mustChangePassword) {
+      if (position.status === "Open" && position.openings > 0) {
+        actions.append(actionButton("Assign intern", "edit", () => window.MDHPlacements.open({positionId: position.id})));
+      }
+      actions.append(actionButton("Matching students", "edit", () => {
+        window.MDHStudents.selectPosition(position);
+        showPage("students");
+      }));
+    }
     if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPositionEdit(position.id)));
     if(!window.MDHAuth?.guest && window.MDHAuth?.user?.role!=="employee")actions.append(actionButton("Delete", "delete", () => deletePosition(position.id)));
     card.append(avatar, details, actions);
@@ -204,12 +245,13 @@ function beginPartnerEdit(id) {
 }
 function beginPositionEdit(id) {
   const position = positions.find(p => String(p.id) === String(id));
-  if (!position) return;
+  if (!position || $("position-submit").disabled) return;
   editingPositionId = String(id);
   populatePartnerOptions();
   $("position-partner").value = String(position.partnerId);
   $("position-title").value = position.title || "";
-  $("position-openings").value = Number(position.openings) || 0;
+  $("position-specialization").value = position.specialization || "";
+  $("position-openings").value = Number(position.capacity ?? position.openings) || 0;
   $("position-status").value = position.status || "Open";
   $("position-form-title").textContent = "Edit position";
   $("position-submit").textContent = "Save Changes";
@@ -230,47 +272,60 @@ async function savePartnerForm(event) {
     await loadFromServer();
     setFeedback('partner-feedback','Partner saved in SQLite.');
     notify('Partner saved successfully');
-  } catch (error) { setFeedback('partner-feedback',error.message,true); notify(error.message,true); }
+  } catch (error) { setFeedback('partner-feedback',()=>translateUiError(error.message),true); notify("{0}",true,()=>translateUiError(error.message)); }
 }
 async function savePositionForm(event) {
   event.preventDefault();
+  const user = window.MDHAuth?.user;
+  const submit = $("position-submit");
+  const cancel = $("position-cancel");
+  if (!user || submit.disabled) return;
   const data = {
     partnerId:$('position-partner').value,
     title:$('position-title').value.trim(),
+    specialization:$('position-specialization').value.trim(),
     openings:Number($('position-openings').value),
     status:$('position-status').value
   };
   if (!getPartner(data.partnerId) || !data.title || !Number.isInteger(data.openings) || data.openings < 0 || data.openings > 100000) {
     setFeedback('position-feedback','Choose a partner, title and 0–100000 openings.',true); return;
   }
+  submit.disabled = cancel.disabled = true;
   try {
     const old = editingPositionId;
     await api(old ? 'PUT' : 'POST', old ? 'positions/' + encodeURIComponent(old) : 'positions', data);
+    if (user !== window.MDHAuth.user) return;
     resetPositionForm();
     await loadFromServer();
+    if (user !== window.MDHAuth.user) return;
     setFeedback('position-feedback','Position saved in SQLite.');
     notify('Position saved successfully');
-  } catch(error) { setFeedback('position-feedback',error.message,true); notify(error.message,true); }
+  } catch (error) {
+    if (user === window.MDHAuth.user) setFeedback("position-feedback", () => translateUiError(error.message), true);
+  } finally {
+    submit.disabled = cancel.disabled = false;
+  }
 }
 async function deletePartner(id) {
   const partner = getPartner(id);
   if(!partner) return;
   const related = positions.filter(p => String(p.partnerId) === String(id)).length;
-  if (!confirm(`Delete ${partner.name}?${related ? ` This will also delete ${related} positions.` : ''}`)) return;
+  if (!confirm(formatUiMessage("Delete {0}?", partner.name) +
+    (related ? " " + formatUiMessage("This will also delete {0} positions.", related) : ""))) return;
   try {
     await api('DELETE','partners/' + encodeURIComponent(id));
     if(editingPartnerId === String(id)) resetPartnerForm();
     await loadFromServer(); notify('Partner deleted');
-  } catch(error) { notify(error.message,true); }
+  } catch(error) { notify("{0}",true,()=>translateUiError(error.message)); }
 }
 async function deletePosition(id) {
   const position = positions.find(p => String(p.id) === String(id));
-  if(!position || !confirm(`Delete position “${position.title}”?`)) return;
+  if(!position || !confirm(formatUiMessage("Delete position “{0}”?", position.title))) return;
   try {
     await api('DELETE','positions/' + encodeURIComponent(id));
     if(editingPositionId === String(id)) resetPositionForm();
     await loadFromServer(); notify('Position deleted');
-  } catch(error) { notify(error.message,true); }
+  } catch(error) { notify("{0}",true,()=>translateUiError(error.message)); }
 }
 
 function createCell(row, content) {
@@ -297,13 +352,17 @@ function renderTables() {
     const row = document.createElement("tr");
     [p.name, p.sector, p.city, p.contact, p.email].forEach(value => createCell(row, value));
     const actions = make("div", undefined, "table-actions");
-    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(p.id)),
-      actionButton("Delete", "delete", () => deletePartner(p.id)));
+    if (window.MDHAuth?.user) {
+      actions.append(actionButton("Edit", "edit", () => beginPartnerEdit(p.id)));
+      if (window.MDHAuth.user.role !== "employee") {
+        actions.append(actionButton("Delete", "delete", () => deletePartner(p.id)));
+      }
+    }
     createCell(row, actions);
     pTarget.append(row);
   }
   if (!matchingPartners.length) pTarget.append(emptyRow(6, "No matching partner businesses."));
-  $("partners-table-status").textContent = `Showing ${matchingPartners.length} of ${partners.length} partners`;
+  uiMessage($("partners-table-status"), "Showing {0} of {1} partners", matchingPartners.length, partners.length);
 
   const matchingPositions = positions.filter(p => [p.title, partnerName(p.partnerId)]
     .some(value => String(value || "").toLocaleLowerCase().includes(positionQuery)));
@@ -314,13 +373,17 @@ function renderTables() {
     createCell(row, Math.max(0, Number(p.openings) || 0));
     createCell(row, statusPill(p));
     const actions = make("div", undefined, "table-actions");
-    if(!window.MDHAuth?.guest) actions.append(actionButton("Edit", "edit", () => beginPositionEdit(p.id)),
-      actionButton("Delete", "delete", () => deletePosition(p.id)));
+    if (window.MDHAuth?.user) {
+      actions.append(actionButton("Edit", "edit", () => beginPositionEdit(p.id)));
+      if (window.MDHAuth.user.role !== "employee") {
+        actions.append(actionButton("Delete", "delete", () => deletePosition(p.id)));
+      }
+    }
     createCell(row, actions);
     jTarget.append(row);
   }
   if (!matchingPositions.length) jTarget.append(emptyRow(5, "No matching job positions."));
-  $("positions-table-status").textContent = `Showing ${matchingPositions.length} of ${positions.length} positions`;
+  uiMessage($("positions-table-status"), "Showing {0} of {1} positions", matchingPositions.length, positions.length);
 
   const cityFilter = $('filter-city').value;
   const sectorFilter = $('filter-sector').value;
@@ -346,7 +409,7 @@ function renderTables() {
   const availableRoles = matchingOpenings.filter(p => p.status !== 'Filled' && Number(p.openings)>0);
   const total = availableRoles.reduce((s,p)=>s+Number(p.openings),0);
   const distinctPartners = new Set(availableRoles.map(p=>String(p.partnerId))).size;
-  $('openings-table-status').textContent = `Showing ${matchingOpenings.length} positions · ${total} available places across ${distinctPartners} partners`;
+  uiMessage($('openings-table-status'), "Showing {0} positions · {1} available places across {2} partners", matchingOpenings.length, total, distinctPartners);
   const summary = new Map();
   for (const p of availableRoles) {
     const key=p.title.trim().toLocaleLowerCase();
@@ -357,7 +420,8 @@ function renderTables() {
   overview.replaceChildren();
   for(const role of [...summary.values()].sort((a,b)=>b.openings-a.openings)) {
     const chip=make('div',undefined,'capacity-chip');
-    chip.append(make('strong',`${role.title}: ${role.openings} places`),make('small',`${role.partners.size} partner${role.partners.size===1?'':'s'}`));
+    chip.append(make('strong', role.title), uiMessage(make('small'), 'Open places: {0}', role.openings),
+      uiMessage(make('small'), 'Partners: {0}', role.partners.size));
     overview.append(chip);
   }
   if(!summary.size) overview.append(make('p','No available places with these filters.','muted'));
@@ -416,7 +480,7 @@ function downloadFile(filename, contents, mime) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  notify(`Exported ${filename}`);
+  notify("Exported {0}", false, filename);
 }
 function csvValue(value) {
   // Quoting every cell prevents accidental spreadsheet formula evaluation.
@@ -429,7 +493,6 @@ function exportCsv(filename, headers, rows) {
   downloadFile(filename, "\uFEFF" + csv, "text/csv;charset=utf-8");
 }
 function initialize() {
-  $("today-label").textContent = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
   document.addEventListener("click", event => {
     const trigger = event.target.closest("[data-page], [data-go]");
     if (trigger) showPage(trigger.dataset.page || trigger.dataset.go);
@@ -449,14 +512,14 @@ function initialize() {
       const oldPositions=JSON.parse(localStorage.getItem('positions') || '[]');
       if(!Array.isArray(oldPartners) || !Array.isArray(oldPositions)) throw Error('Old records have an invalid format');
       if(!oldPartners.length && !oldPositions.length) return notify('No old browser records found',true);
-      if(!confirm(`Import ${oldPartners.length} partners and ${oldPositions.length} positions from this browser? Existing SQLite records will not be overwritten.`)) return;
+      if(!confirm(formatUiMessage("Import {0} partners and {1} positions from this browser? Existing SQLite records will not be overwritten.", oldPartners.length, oldPositions.length))) return;
       const result=await api('POST','import',{partners:oldPartners,positions:oldPositions});
       await loadFromServer();
-      notify(`Imported ${result.partnersImported} partners and ${result.positionsImported} positions`);
-    } catch(error) { notify('Import failed: ' + error.message,true); }
+      notify("Imported {0} partners and {1} positions", false, result.partnersImported, result.positionsImported);
+    } catch(error) { notify('Import failed: {0}', true, () => translateUiError(error.message)); }
   });
   $("export-json").addEventListener("click", () => {
-    downloadFile("md-hellas-backup.json", JSON.stringify({ exportedAt: new Date().toISOString(), partners, positions }, null, 2), "application/json");
+    downloadFile("md-hellas-backup.json", JSON.stringify({ exportedAt: new Date().toISOString(), partners, positions: positions.map(p => ({...p, openings:p.capacity ?? p.openings})) }, null, 2), "application/json");
   });
   $("export-partners-csv").addEventListener("click", () => exportCsv("md-hellas-partners.csv",
     ["Business", "Sector", "City", "Contact", "Email"],
@@ -467,10 +530,28 @@ function initialize() {
   refresh();
   showPage('dashboard');
   window.MDHReload=loadFromServer;
-  window.MDHClear=()=>{partners=[];positions=[];refresh();};
+  window.MDHClear=()=>{
+    dataRevision++;
+    renderedSnapshot = null;
+    window.MDHWorkbook?.clear();
+    window.MDHPlacements?.clear();
+    window.MDHStudentArchive?.clear();
+    $('server-banner').hidden = true;
+    partners=[];
+    positions=[];
+    resetPartnerForm();
+    resetPositionForm();
+    window.MDHStudents?.clear();
+    showPage('dashboard');
+    refresh();
+  };
   window.MDHAuth?.start().then(ok=>{if(ok)loadFromServer();});
   // Changes from other employees become visible without reloading the page.
-  setInterval(() => { if(!document.hidden && (window.MDHAuth?.user || window.MDHAuth?.guest)) loadFromServer(); }, 15000);
+  setInterval(() => { if (document.hidden) return;
+    if (window.MDHAuth?.user || window.MDHAuth?.guest) loadFromServer();
+    if (!$("placements-page").hidden) window.MDHPlacements?.load();
+    if (!$("history-page").hidden) window.MDHPlacements?.loadHistory();
+  }, 15000);
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize);
 else initialize();

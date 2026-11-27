@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no" class="notranslate">
 <head>
   <meta charset="UTF-8">
+  <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#10172b">
   <title>MD HELLAS | Placement Manager</title>
@@ -10,6 +11,12 @@
   <script src="i18n.js" defer></script>
   <script src="auth.js" defer></script>
   <script src="script.js" defer></script>
+  <script src="students.js" defer></script>
+  <script src="student-archive.js" defer></script>
+  <script src="placements.js" defer></script>
+  <script src="jszip.min.js" defer></script>
+  <script src="workbook-xlsx.js" defer></script>
+  <script src="workbook.js" defer></script>
 </head>
 <body>
   <div id="auth-screen" class="auth-screen">
@@ -33,7 +40,11 @@
         <button type="button" class="nav-btn active" data-page="dashboard" aria-current="page"><span class="nav-symbol">◈</span> Dashboard</button>
         <button type="button" class="nav-btn" data-page="partners"><span class="nav-symbol">▦</span> Partners</button>
         <button type="button" class="nav-btn" data-page="positions"><span class="nav-symbol">◇</span> Job Positions</button>
+        <button type="button" id="students-nav" class="nav-btn" data-page="students" hidden><span class="nav-symbol" aria-hidden="true">♙</span> Students / Interns</button>
         <button type="button" class="nav-btn" data-page="analytics"><span class="nav-symbol">▥</span> Analytics</button>
+        <button type="button" id="placements-nav" class="nav-btn" data-page="placements" hidden><span class="nav-symbol" aria-hidden="true">▦</span> Internship calendar</button>
+        <button type="button" id="history-nav" class="nav-btn" data-page="history" hidden><span class="nav-symbol" aria-hidden="true">◷</span> Change history</button>
+        <button type="button" id="student-archive-nav" class="nav-btn" data-page="student-archive" hidden><span class="nav-symbol" aria-hidden="true">▤</span> Internship archive</button>
       </nav>
       <div class="sidebar-note"><span class="live-dot"></span> SHARED DATABASE <p>SQLite · Central server · Live records</p></div>
       <div class="sidebar-footer">MD HELLAS <span>© 2026</span></div>
@@ -61,6 +72,11 @@
             <button type="button" class="stat-card card-coral dashboard-link" data-go="positions-table"><span class="stat-top"><span class="stat-icon">◇</span><span class="stat-arrow">↗</span></span><span class="stat-label">Open Positions</span><strong id="positionsCount">0</strong><span class="stat-bottom">Browse all job positions <span>→</span></span></button>
             <button type="button" class="stat-card card-mint dashboard-link" data-go="openings-table"><span class="stat-top"><span class="stat-icon">✳</span><span class="stat-arrow">↗</span></span><span class="stat-label">Available Openings</span><strong id="openingsCount">0</strong><span class="stat-bottom">View available places <span>→</span></span></button>
           </div>
+          <div class="dashboard-section-links">
+            <button type="button" id="dashboard-calendar-link" class="button secondary-button" data-go="placements" hidden>Internship calendar</button>
+            <button type="button" id="dashboard-history-link" class="button secondary-button" data-go="history" hidden>Change history</button>
+          <button type="button" id="dashboard-reminders" class="button secondary-button" data-go="placements" hidden></button>
+          </div>
           <div class="dashboard-grid"><div class="panel feature-panel"><div class="panel-heading"><span class="kicker">QUICK ACTIONS</span><h2>Keep things moving</h2></div><p>Build your placement network and keep every opportunity up to date.</p><div class="quick-actions"><button type="button" data-go="partners" class="quick-action"><span class="quick-icon purple">＋</span><span><strong>Register a partner</strong><small>Add a new business to your network</small></span><b>↗</b></button><button type="button" data-go="positions" class="quick-action"><span class="quick-icon coral">◇</span><span><strong>Create a position</strong><small>Connect a role to a partner</small></span><b>↗</b></button></div></div><div class="panel mini-panel"><div class="panel-heading"><span class="kicker">NETWORK HEALTH</span><h2>Live snapshot</h2></div><div class="metric-row"><span>Partners</span><b id="snapshot-partners">0</b></div><div class="metric-row"><span>Positions</span><b id="snapshot-positions">0</b></div><div class="metric-row"><span>Total places</span><b id="snapshot-openings">0</b></div><div class="info-banner">✦ Your figures update automatically when records change.</div></div></div>
         </section>
 
@@ -72,11 +88,138 @@
 
         <section id="positions-page" class="page" hidden>
           <div class="page-intro"><div><span class="kicker">OPPORTUNITY MANAGEMENT</span><h1>Job Positions</h1><p>Connect available internship places to your partners.</p></div><button type="button" class="button secondary-button" data-go="positions-table">View directory ↗</button></div>
-          <div class="panel"><div class="panel-heading"><span class="kicker">POSITION DETAILS</span><h2 id="position-form-title">Add a new position</h2></div><form id="position-form" class="form-grid"><label>Partner Business<select id="position-partner" required><option value="">Select Partner</option></select></label><label>Job Title<input id="position-title" type="text" placeholder="e.g. Web Developer" maxlength="120" required></label><label>Available Openings<input id="position-openings" type="number" placeholder="e.g. 3" min="0" max="100000" step="1" required></label><label>Position Status<select id="position-status"><option value="Open">Open</option><option value="Filled">Filled</option></select></label><div class="form-actions"><button type="submit" class="button primary-button" id="position-submit">+ Add Position</button><button type="button" class="button subtle-button" id="position-cancel" hidden>Cancel editing</button></div></form><p class="feedback" id="position-feedback" role="status" aria-live="polite"></p></div>
+          <div class="panel"><div class="panel-heading"><span class="kicker">POSITION DETAILS</span><h2 id="position-form-title">Add a new position</h2></div><form id="position-form" class="form-grid"><label>Partner Business<select id="position-partner" required><option value="">Select Partner</option></select></label><label>Job Title<input id="position-title" type="text" placeholder="e.g. Web Developer" maxlength="120" required></label><label>Field of specialization<input id="position-specialization" maxlength="120" placeholder="e.g. Web Development"></label><label>Total places<input id="position-openings" type="number" placeholder="e.g. 3" min="0" max="100000" step="1" required></label><label>Position Status<select id="position-status"><option value="Open">Open</option><option value="Filled">Filled</option></select></label><div class="form-actions"><button type="submit" class="button primary-button" id="position-submit">+ Add Position</button><button type="button" class="button subtle-button" id="position-cancel" hidden>Cancel editing</button></div></form><p class="feedback" id="position-feedback" role="status" aria-live="polite"></p></div>
           <div class="panel"><div class="panel-heading space-between"><div><span class="kicker">RECENT OPPORTUNITIES</span><h2>Positions</h2></div><span class="count-badge" id="position-list-count">0 records</span></div><div id="positions-list" class="item-list"></div></div>
         </section>
 
-        <section id="analytics-page" class="page" hidden><div class="page-intro"><div><span class="kicker">INSIGHTS & PERFORMANCE</span><h1>Analytics</h1><p>See the distribution of your partner network and open roles.</p></div></div><div class="analytics-cards"><div class="panel analytics-stat"><span>Registered partners</span><strong id="analyticsPartnersCount">0</strong><small>Businesses in your network</small></div><div class="panel analytics-stat"><span>Job positions</span><strong id="analyticsPositionsCount">0</strong><small>Active role records</small></div><div class="panel analytics-stat"><span>Available places</span><strong id="analyticsOpeningsCount">0</strong><small>Unallocated internship places</small></div></div><div class="panel"><div class="panel-heading"><span class="kicker">NETWORK COMPOSITION</span><h2>Partners by sector</h2></div><div id="sector-chart" class="sector-chart"></div></div><div class="panel"><div class="panel-heading"><span class="kicker">DATA MANAGEMENT</span><h2>Backup and export</h2></div><p class="muted">Data is stored in the shared SQLite database on the server. Export backups regularly.</p><div class="toolbar"><button type="button" class="button secondary-button" id="import-local">↑ Import previous browser data</button><button type="button" class="button primary-button" id="export-json">↓ Export full JSON backup</button><button type="button" class="button secondary-button" id="export-partners-csv">↓ Partners CSV</button><button type="button" class="button secondary-button" id="export-positions-csv">↓ Positions CSV</button></div></div></section>
+        <section id="students-page" class="page" hidden>
+          <div class="page-intro"><h1>Students / Interns</h1><div class="students-page-actions"><button type="button" class="button primary-button" data-go="student-archive" id="students-archive-link" hidden>Internship archive</button><button type="button" class="button secondary-button" data-go="analytics" id="students-excel-link">Excel import and export</button></div></div>
+          <div class="panel">
+            <div class="panel-heading"><h2 id="student-form-title">Add a student</h2></div>
+            <form id="student-form" class="form-grid" aria-labelledby="student-form-title">
+              <label>First name<input name="firstName" maxlength="100" required></label>
+              <label>Last name<input name="lastName" maxlength="100" required></label>
+              <label>Educational institution<input name="institution" maxlength="160" required></label>
+              <label>Country of origin<input name="country" maxlength="100" required></label>
+              <label>Field of specialization<input name="specialization" maxlength="120" required></label>
+              <label>Group<input name="group" maxlength="100" required></label>
+              <label>Internship duration<input name="duration" maxlength="100" placeholder="e.g. 4 weeks" required></label>
+              <div class="form-actions">
+                <button type="submit" class="button primary-button" id="student-submit">Add student</button>
+                <button type="button" class="button subtle-button" id="student-cancel" hidden>Cancel editing</button>
+              </div>
+            </form>
+            <p class="feedback" id="student-feedback" role="status"></p>
+          </div>
+          <div class="panel students-directory">
+            <div class="table-toolbar">
+              <label class="search-box"><input type="search" id="students-search" placeholder="Search by name or specialization" aria-label="Search by name or specialization"></label>
+              <div class="smart-filters">
+                <label>Specialization<select id="students-specialization"><option value="">All specializations</option></select></label>
+              </div>
+            </div>
+            <div id="student-position-filter" hidden>
+              <span id="student-position-label"></span>
+              <button type="button" class="button subtle-button" id="student-position-clear">Reset filters</button>
+            </div>
+            <div class="table-container">
+              <table class="data-table students-table">
+                <colgroup><col class="student-name-col"><col class="student-school-col"><col><col><col class="student-group-col"><col><col class="student-matches-col"><col class="student-actions-col"></colgroup>
+                <thead><tr><th>Name</th><th>Educational institution</th><th>Country of origin</th><th>Specialization</th><th>Group</th><th>Internship duration</th><th>Matching positions</th><th>Actions</th></tr></thead>
+                <tbody id="students-table-body"></tbody>
+              </table>
+            </div>
+            <div class="table-footer" id="students-count" role="status"></div>
+            <p class="feedback" id="student-delete-feedback" role="status"></p>
+          </div>
+        </section>
+
+        <dialog id="student-action-dialog" class="student-action-dialog panel" aria-labelledby="student-action-name">
+          <h2 id="student-action-name" data-no-translate></h2>
+          <div id="student-action-buttons"></div>
+          <form method="dialog"><button class="button subtle-button" type="submit">Cancel</button></form>
+        </dialog>
+
+        <section id="student-archive-page" class="page" hidden>
+          <div class="page-intro"><h1>Internship archive</h1></div>
+          <div id="student-archive-form-panel" class="panel" hidden>
+            <div class="panel-heading"><h2>Archive internship</h2><p id="student-archive-name" data-no-translate></p></div>
+            <form id="student-archive-form" class="form-grid">
+              <label>Work performed<textarea name="activities" rows="4" maxlength="2000" required></textarea></label>
+              <label>Actual internship duration<input name="actualDuration" maxlength="100" required></label>
+              <div class="form-actions">
+                <button class="button primary-button" type="submit">Move to archive</button>
+                <button class="button secondary-button" id="student-archive-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+          <p id="student-archive-feedback" class="feedback" role="status" aria-live="polite"></p>
+          <div id="student-archive-list" class="item-list"></div>
+        </section>
+
+        <section id="placements-page" class="page" hidden>
+          <div class="page-intro"><h1>Internship calendar</h1></div>
+          <div class="panel">
+            <div class="panel-heading"><h2>Assign an intern</h2></div>
+            <form id="placement-form" class="form-grid">
+              <label>Student<select name="studentId" required></select></label>
+              <label>Job Position<select name="positionId" required></select></label>
+              <label>Start date<input name="startsOn" type="date" required></label>
+              <label>End date<input name="endsOn" type="date" required></label>
+              <div class="form-actions"><button class="button primary-button" type="submit">Assign intern</button></div>
+            </form>
+            <p id="placement-feedback" class="feedback" role="status"></p>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><h2>Reminders</h2></div>
+            <ul id="placement-reminders"></ul>
+          </div>
+          <div class="panel">
+            <div class="table-toolbar"><label>Calendar month <input type="month" id="placement-month"></label></div>
+            <div class="table-container"><table class="data-table" id="placement-table">
+              <thead><tr><th>Student</th><th>Job Position</th><th>Start date</th><th>End date</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="placement-rows"></tbody>
+            </table></div>
+          </div>
+        </section>
+
+        <section id="history-page" class="page" hidden>
+          <div class="page-intro"><h1>Change history</h1></div>
+          <div class="panel">
+            <p class="muted">Latest 200 events</p>
+            <p id="history-feedback" class="feedback" role="status"></p>
+            <div class="table-container"><table class="data-table">
+              <thead><tr><th>Date and time</th><th>Staff member</th><th>Action</th><th>Details</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table></div>
+          </div>
+        </section>
+
+        <section id="analytics-page" class="page" hidden><div class="page-intro"><div><span class="kicker">INSIGHTS & PERFORMANCE</span><h1>Analytics</h1><p>See the distribution of your partner network and open roles.</p></div></div><div class="analytics-cards"><div class="panel analytics-stat"><span>Registered partners</span><strong id="analyticsPartnersCount">0</strong><small>Businesses in your network</small></div><div class="panel analytics-stat"><span>Job positions</span><strong id="analyticsPositionsCount">0</strong><small>Active role records</small></div><div class="panel analytics-stat"><span>Available places</span><strong id="analyticsOpeningsCount">0</strong><small>Unallocated internship places</small></div></div><div class="panel"><div class="panel-heading"><span class="kicker">NETWORK COMPOSITION</span><h2>Partners by sector</h2></div><div id="sector-chart" class="sector-chart"></div></div><div class="panel"><div class="panel-heading"><span class="kicker">DATA MANAGEMENT</span><h2>Backup and export</h2></div><p class="muted">Data is stored in the shared SQLite database on the server. Export backups regularly.</p><div class="toolbar"><button type="button" class="button secondary-button" id="import-local">↑ Import previous browser data</button><button type="button" class="button primary-button" id="export-json">↓ Export partners and positions JSON</button><button type="button" class="button secondary-button" id="export-partners-csv">↓ Partners CSV</button><button type="button" class="button secondary-button" id="export-positions-csv">↓ Positions CSV</button></div></div>
+        <section id="excel-panel" class="panel" hidden aria-labelledby="excel-title">
+          <div class="panel-heading"><h2 id="excel-title">Excel import and export</h2></div>
+          <p class="muted">Use the first worksheet. Keep the template headers and enter up to 200 rows per import.</p>
+          <div class="form-grid">
+            <label>Record type
+              <select id="excel-type">
+                <option value="students">Students / Interns</option>
+                <option value="partners">Partners</option>
+                <option value="positions">Job Positions</option>
+              </select>
+            </label>
+            <label>Excel file<input id="excel-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+          </div>
+          <div class="toolbar excel-actions">
+            <button type="button" class="button secondary-button" id="excel-template">Download blank template</button>
+            <button type="button" class="button secondary-button" id="excel-export">Export to Excel</button>
+            <button type="button" class="button secondary-button" id="excel-check">Check file</button>
+            <button type="button" class="button primary-button" id="excel-import" disabled>Import into site</button>
+          </div>
+          <p id="excel-feedback" class="feedback" role="status" aria-live="polite"></p>
+          <ol id="excel-errors" hidden></ol>
+        </section>
+
+        </section>
 
         <section id="partners-table-page" class="page" hidden><div class="page-intro"><div><span class="kicker">PARTNER DIRECTORY</span><h1>All Partner Businesses</h1><p>Find partners quickly and open their records for editing.</p></div><button type="button" class="button secondary-button" data-go="dashboard">← Dashboard</button></div><div class="panel"><div class="table-toolbar"><label class="search-box"><span>⌕</span><input type="search" id="partners-search" placeholder="Search by business, sector, city, contact..." aria-label="Search partners"></label><button type="button" class="button primary-button" data-go="partners">+ New Partner</button></div><div class="table-container"><table class="data-table"><thead><tr><th>Business</th><th>Sector</th><th>City</th><th>Contact</th><th>Email</th><th>Actions</th></tr></thead><tbody id="partners-table-body"></tbody></table></div><div class="table-footer" id="partners-table-status"></div></div></section>
 

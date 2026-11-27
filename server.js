@@ -4,15 +4,25 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { randomUUID, timingSafeEqual } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 3000);
-const HOST = process.env.HOST || (process.env.RAILWAY_ENVIRONMENT ? '0.0.0.0' : '127.0.0.1');
+const HOST = process.env.HOST || ((process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME) ? '0.0.0.0' : '127.0.0.1');
 const ACCESS_TOKEN = process.env.MD_HELLAS_TOKEN || '';
 const TRANSLATION_KEY = process.env.AZURE_TRANSLATOR_KEY || '';
 const TRANSLATION_REGION = process.env.AZURE_TRANSLATOR_REGION || '';
 const TRANSLATION_ENDPOINT = 'https://api.cognitive.microsofttranslator.com/translate';
-const dbDir = process.env.DB_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(ROOT, 'database');
+const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+const dbDir = path.resolve(process.env.DB_DIR || volumePath || path.join(ROOT, 'database'));
+if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_NAME) {
+  if (!volumePath || !path.isAbsolute(volumePath) || !fs.existsSync(volumePath)) {
+    throw Error('Attach a Railway Volume before starting the SQLite service.');
+  }
+  const relative = path.relative(volumePath, dbDir);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw Error('DB_DIR must point to the Railway Volume or a directory inside it.');
+  }
+}
 fs.mkdirSync(dbDir, { recursive: true });
 const db = new DatabaseSync(path.join(dbDir, 'placement.db'));
 db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
@@ -28,18 +38,25 @@ CREATE TABLE IF NOT EXISTS positions (
 );`);
 const cols = db.prepare('PRAGMA table_info(positions)').all().map(c => c.name);
 if (!cols.includes('status')) db.exec("ALTER TABLE positions ADD COLUMN status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open','Filled'))");
+if (!cols.includes('specialization')) db.exec("ALTER TABLE positions ADD COLUMN specialization TEXT NOT NULL DEFAULT ''");
 const allPartners = db.prepare('SELECT * FROM partners ORDER BY name COLLATE NOCASE');
-const allPositions = db.prepare('SELECT * FROM positions ORDER BY title COLLATE NOCASE');
+const rawPositions = db.prepare('SELECT * FROM positions ORDER BY title COLLATE NOCASE');
 const getPartner = db.prepare('SELECT * FROM partners WHERE id=?');
-const getPosition = db.prepare('SELECT * FROM positions WHERE id=?');
+
 const addPartner = db.prepare('INSERT INTO partners(id,name,sector,city,contact,email,createdAt) VALUES (?,?,?,?,?,?,?)');
 const editPartner = db.prepare('UPDATE partners SET name=?,sector=?,city=?,contact=?,email=? WHERE id=?');
 const removePartner = db.prepare('DELETE FROM partners WHERE id=?');
-const addPosition = db.prepare('INSERT INTO positions(id,partnerId,title,openings,status,createdAt) VALUES (?,?,?,?,?,?)');
-const editPosition = db.prepare('UPDATE positions SET partnerId=?,title=?,openings=?,status=? WHERE id=?');
+const addPosition = db.prepare('INSERT INTO positions(id,partnerId,title,openings,status,createdAt,specialization) VALUES (?,?,?,?,?,?,?)');
+const editPosition = db.prepare('UPDATE positions SET partnerId=?,title=?,openings=?,status=?,specialization=? WHERE id=?');
 const removePosition = db.prepare('DELETE FROM positions WHERE id=?');
 const {setupAuth} = require('./auth-server');
 const auth = setupAuth(db, ACCESS_TOKEN);
+const students = require('./students-server').setupStudents(db, send, auth.log);
+const {setupPlacements, transact} = require('./placements-server');
+const placements = setupPlacements(db, auth.log);
+const archive = require("./student-archive-server").setupStudentArchive(db, auth.log);
+const allPositions = db.prepare('SELECT * FROM position_availability ORDER BY title COLLATE NOCASE');
+const getPosition = db.prepare('SELECT * FROM position_availability WHERE id=?');
 if(!ACCESS_TOKEN && db.prepare('SELECT COUNT(*) AS n FROM users').get().n===0){
   console.error('First-time setup requires MD_HELLAS_TOKEN. Refusing to start.');
   process.exit(1);
@@ -48,12 +65,6 @@ const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8
 function send(res, code, data) {
   res.writeHead(code, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   res.end(JSON.stringify(data));
-}
-function checkToken(req) {
-  if (!ACCESS_TOKEN) return true;
-  const provided = req.headers['x-app-token'] || '';
-  const a = Buffer.from(String(provided)); const b = Buffer.from(ACCESS_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 function validatePartner(body) {
   const result = {};
@@ -70,16 +81,50 @@ function validatePosition(body) {
   if (!Number.isInteger(body.openings) || body.openings < 0 || body.openings > 100000) throw Error('Openings must be an integer between 0 and 100000');
   const status = body.status || (body.openings === 0 ? 'Filled' : 'Open');
   if (!['Open','Filled'].includes(status)) throw Error('Invalid status');
-  return { partnerId:body.partnerId, title:body.title.trim(), openings:body.openings, status };
+  return { partnerId:body.partnerId, title:body.title.trim(), openings:body.openings, status,
+    specialization:body.specialization===undefined ? undefined : validateSpecialization(body.specialization) };
+}
+function validateSpecialization(value) {
+  if (typeof value !== 'string' || value.trim().length > 120) throw Error('Invalid position specialization');
+  return value.trim();
 }
 function readBody(req) {
   return new Promise((resolve,reject) => {
-    let raw='';
-    req.on('data', chunk => { raw += chunk; if (raw.length > 1000000) { reject(Error('Request too large')); req.destroy(); }});
-    req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch { reject(Error('Invalid JSON')); } });
+    const chunks = [];
+    let bytes = 0;
+    req.on('data', chunk => {
+      bytes += chunk.length;
+      if (bytes > 1000000) {
+        reject(Error('Request too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (bytes > 1000000) return;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error();
+        resolve(body);
+      } catch { reject(Error('Invalid JSON object')); }
+    });
     req.on('error', reject);
   });
 }
+const workbookImport = require('./workbook-import').setupWorkbookImport(db, {
+  students,
+  partners: {
+    list: () => allPartners.all(),
+    validate: validatePartner,
+    insert: (record, id, stamp) => addPartner.run(id, record.name, record.sector, record.city, record.contact, record.email, stamp)
+  },
+  positions: {
+    list: () => rawPositions.all(),
+    validate: validatePosition,
+    insert: (record, id, stamp) => addPosition.run(id, record.partnerId, record.title, record.openings, record.status, stamp, record.specialization)
+  }
+}, auth.log);
+
 const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -92,13 +137,51 @@ const server = http.createServer(async (req,res) => {
         const publicPositions=allPositions.all().map(({id,partnerId,title,openings,status})=>({id,partnerId,title,openings,status}));
         return send(res,200,{partners:publicPartners,positions:publicPositions,mode:'guest'});
       }
-      if (url.pathname.startsWith('/api/auth/')) return auth.handle(req,res,url.pathname,readBody);
+      if (url.pathname.startsWith('/api/auth/')) return await auth.handle(req,res,url.pathname,readBody);
       const user = auth.current(req);
       if(!user) return send(res,401,{error:'Sign in required'});
       if(user.must_change && url.pathname!=='/api/i18n-config') return send(res,403,{error:'Change your temporary password first'});
       if(req.method!=='GET') {
         const origin=req.headers.origin;
         if(origin && new URL(origin).host!==req.headers.host) return send(res,403,{error:'Origin denied'});
+      }
+      if (url.pathname === '/api/history' && req.method === 'GET') {
+        if (user.role === 'employee') return send(res, 403, {error:'Insufficient permissions'});
+        return send(res, 200, auth.history.all());
+      }
+      if (url.pathname === '/api/placements' && req.method === 'GET') {
+        return send(res, 200, placements.list());
+      }
+      const placementRoute = url.pathname.match(/^\/api\/placements(?:\/([a-f0-9-]{36}))?$/);
+      if (placementRoute && (placementRoute[1] ? req.method === 'PATCH' : req.method === 'POST')) {
+        const body = await readBody(req);
+        const result = placementRoute[1] ? placements.changeStatus(placementRoute[1], body.status, user.id)
+          : placements.assign(body, user.id);
+        return send(res, result.code, result.data ?? {error: result.error});
+      }
+      if (url.pathname === '/api/workbook/import' && req.method === 'POST') {
+        const body = await readBody(req);
+        const result = workbookImport(body, user.id);
+        return send(res, result.error ? 400 : 200, result);
+      }
+      if (url.pathname === '/api/student-archive' && req.method === 'GET') {
+        return send(res, 200, archive.rankedStudents());
+      }
+      const archiveRoute = url.pathname.match(/^\/api\/students\/([a-f0-9-]{36})\/(archive|ratings)$/);
+      const studentDeletion = req.method === 'DELETE' && url.pathname.match(/^\/api\/students\/([a-f0-9-]{36})$/);
+      if ((archiveRoute && req.method === 'POST') || studentDeletion) {
+        let result;
+        if (studentDeletion) {
+          result = archive.deleteStudent(studentDeletion[1], user.id);
+        } else {
+          const body = await readBody(req);
+          const [, id, action] = archiveRoute;
+          result = action === 'archive' ? archive.archiveStudent(id, body, user.id) : archive.rateStudent(id, body, user.id);
+        }
+        return send(res, result.code, result.data ?? {error:result.error});
+      }
+      if (/^\/api\/students(?:\/|$)/.test(url.pathname)) {
+        return await students.handleStudents(req, res, url.pathname, readBody, user.id);
       }
       if (url.pathname === '/api/i18n-config' && req.method === 'GET') {
         return send(res,200,{cloudEnabled:Boolean(TRANSLATION_KEY && TRANSLATION_REGION)});
@@ -156,13 +239,14 @@ const server = http.createServer(async (req,res) => {
           const openings=Number(row.openings);
           if(!Number.isInteger(openings) || openings<0 || openings>100000) return send(res,400,{error:'Invalid imported openings'});
           const status=['Open','Filled'].includes(row.status) ? row.status : (openings>0?'Open':'Filled');
-          if(!existingPositionIds.has(row.id)) { pendingPositions.push({id:row.id,partnerId,title:row.title.trim(),openings,status}); existingPositionIds.add(row.id); }
+          if(!existingPositionIds.has(row.id)) { pendingPositions.push({id:row.id,partnerId,title:row.title.trim(),openings,status,specialization:validateSpecialization(row.specialization ?? '')}); existingPositionIds.add(row.id); }
         }
         db.exec('BEGIN IMMEDIATE');
         try {
           const stamp=new Date().toISOString();
           for(const p of pendingPartners) addPartner.run(p.id,p.name,p.sector,p.city,p.contact,p.email,stamp);
-          for(const p of pendingPositions) addPosition.run(p.id,p.partnerId,p.title,p.openings,p.status,stamp);
+          for(const p of pendingPositions) addPosition.run(p.id,p.partnerId,p.title,p.openings,p.status,stamp,p.specialization);
+          if (pendingPartners.length || pendingPositions.length) auth.log(user.id, "Browser data import", null, `${pendingPartners.length} / ${pendingPositions.length}`);
           db.exec('COMMIT');
         } catch(error) { db.exec('ROLLBACK'); throw error; }
         return send(res,200,{ok:true,partnersImported:pendingPartners.length,positionsImported:pendingPositions.length});
@@ -171,27 +255,45 @@ const server = http.createServer(async (req,res) => {
       if (req.method === 'GET' && !id) return send(res,200,entity==='partners'?allPartners.all():allPositions.all());
       if (!['POST','PUT','DELETE'].includes(req.method)) return send(res,405,{error:'Method not allowed'});
       if (req.method==='POST' && id || req.method!=='POST' && !id) return send(res,400,{error:'Invalid route'});
-      const original = id ? (entity==='partners' ? getPartner.get(id) : getPosition.get(id)) : null;
-      if (req.method!=='POST' && !original) return send(res,404,{error:'Record not found'});
-      if (req.method==='DELETE') {
-        if(user.role==='employee')return send(res,403,{error:'Only administrators can delete records'});
-        if(entity==='partners') removePartner.run(id); else removePosition.run(id);
-        return send(res,200,{ok:true});
+      if (req.method === 'DELETE' && user.role === 'employee') {
+        return send(res,403,{error:'Only administrators can delete records'});
       }
-      const body = await readBody(req);
-      const data = entity==='partners' ? validatePartner(body) : validatePosition(body);
-      if(req.method==='POST') {
-        const newId=randomUUID(); const createdAt=new Date().toISOString();
-        if(entity==='partners') addPartner.run(newId,data.name,data.sector,data.city,data.contact,data.email,createdAt);
-        else addPosition.run(newId,data.partnerId,data.title,data.openings,data.status,createdAt);
-        return send(res,201,entity==='partners'?getPartner.get(newId):getPosition.get(newId));
-      }
-      if(entity==='partners') editPartner.run(data.name,data.sector,data.city,data.contact,data.email,id);
-      else editPosition.run(data.partnerId,data.title,data.openings,data.status,id);
-      return send(res,200,entity==='partners'?getPartner.get(id):getPosition.get(id));
+      const body = req.method === 'DELETE' ? null : await readBody(req);
+      const result = transact(db, () => {
+        const isPartner = entity === 'partners';
+        const find = isPartner ? getPartner : getPosition;
+        const original = id ? find.get(id) : null;
+        const label = isPartner ? 'Partner' : 'Position';
+        if (id && !original) return {code:404, data:{error:'Record not found'}};
+        if (req.method === 'DELETE') {
+          if (isPartner ? placements.forPartner.get(id) : original.assigned) {
+            return {code:409, data:{error:'Close the active placements before deleting this record.'}};
+          }
+          (isPartner ? removePartner : removePosition).run(id);
+          auth.log(user.id, label + ' deleted', id, original.name ?? original.title);
+          return {code:200, data:{ok:true}};
+        }
+        const data = isPartner ? validatePartner(body) : validatePosition(body);
+        if (!isPartner && original && data.openings < original.assigned) {
+          return {code:409, data:{error:'Total places cannot be below the number of active placements.'}};
+        }
+        const recordId = id || randomUUID();
+        if (!id) {
+          const stamp = new Date().toISOString();
+          if (isPartner) addPartner.run(recordId,data.name,data.sector,data.city,data.contact,data.email,stamp);
+          else addPosition.run(recordId,data.partnerId,data.title,data.openings,data.status,stamp,data.specialization ?? "");
+        } else if (isPartner) {
+          editPartner.run(data.name,data.sector,data.city,data.contact,data.email,id);
+        } else {
+          editPosition.run(data.partnerId,data.title,data.openings,data.status,data.specialization ?? original.specialization,id);
+        }
+        auth.log(user.id, label + (id ? ' updated' : ' created'), recordId, data.name ?? data.title);
+        return {code:id ? 200 : 201, data:find.get(recordId)};
+      });
+      return send(res,result.code,result.data);
     }
     if(req.method!=='GET' && req.method!=='HEAD') return send(res,405,{error:'Method not allowed'});
-    const permitted = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/auth.js':'auth.js','/i18n.js':'i18n.js','/countries.js':'countries.js','/ui-v22.js':'ui-v22.js'};
+    const permitted = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/auth.js':'auth.js','/i18n.js':'i18n.js','/countries.js':'countries.js','/ui-v22.js':'ui-v22.js','/students.js':'students.js','/student-archive.js':'student-archive.js','/workbook.js':'workbook.js','/placements.js':'placements.js','/workbook-xlsx.js':'workbook-xlsx.js','/jszip.min.js':'jszip.min.js'};
     const file = permitted[url.pathname];
     if(!file) return send(res,404,{error:'Not found'});
     res.writeHead(200, {'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
@@ -200,7 +302,7 @@ const server = http.createServer(async (req,res) => {
   } catch (err) {
     console.error(err);
     const invalid = /Invalid|Select|Openings|too large|existing|integer/.test(err.message);
-    send(res,invalid?400:500,{error:invalid?err.message:'Server error'});
+    send(res,err.message==='Request too large'?413:invalid?400:500,{error:invalid?err.message:'Server error'});
   }
 });
 server.listen(PORT, HOST, () => console.log(`MD HELLAS running at http://${HOST}:${PORT} (SQLite: ${path.join(dbDir,'placement.db')})`));
