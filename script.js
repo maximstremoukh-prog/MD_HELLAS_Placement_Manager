@@ -7,6 +7,8 @@ let partners = [];
 let positions = [];
 let dataRevision = 0;
 let renderedSnapshot = null;
+let placementAnalytics = null;
+let analyticsRevision = 0;
 async function api(method, resource, data) {
   const user=window.MDHAuth?.user;
   const options={method,credentials:'same-origin',headers:{}};
@@ -46,6 +48,7 @@ async function loadFromServer() {
       refresh();
     }
     if (!$('students-page').hidden) window.MDHStudents?.load();
+    if (!$("analytics-page").hidden) loadPlacementAnalytics();
     if (!$("dashboard-page").hidden) window.MDHPlacements?.loadDashboardReminders();
   } catch (error) {
     if (!isCurrent()) return;
@@ -134,7 +137,10 @@ function showPage(name) {
   });
   $("current-page-label").textContent = pageLabels[name] || name;
   if (name.endsWith("table")) renderTables();
-  if (name === "analytics") renderAnalytics();
+  if (name === "analytics") {
+    renderAnalytics();
+    loadPlacementAnalytics();
+  }
   if (name === "dashboard") window.MDHPlacements?.loadDashboardReminders();
   if (name === "student-archive") window.MDHStudentArchive?.load();
   if (name === "placements") window.MDHPlacements?.load();
@@ -430,30 +436,92 @@ function renderTables() {
   }
   if(!summary.size) overview.append(make('p','No available places with these filters.','muted'));
 }
-function renderAnalytics() {
-  const chart = $("sector-chart");
+function renderBars(chart, entries, emptyMessage) {
   chart.replaceChildren();
-  if (!partners.length) {
-    chart.append(make("div", "Add partners to display sector analytics.", "empty-state"));
+  const total = entries.reduce((sum, {count}) => sum + count, 0);
+  if (!total) {
+    chart.append(uiMessage(make("p", undefined, "empty-state"), emptyMessage));
     return;
   }
-  const sectors = new Map();
-  for (const partner of partners) {
-    const sector = String(partner.sector || "Unspecified");
-    sectors.set(sector, (sectors.get(sector) || 0) + 1);
-  }
-  [...sectors.entries()].sort((a, b) => b[1] - a[1]).forEach(([name, count]) => {
-    const row = make("div", undefined, "sector-row");
+  for (const {name, count, translate, style} of entries) {
     const heading = make("div", undefined, "sector-heading");
-    heading.append(make("span", name), make("strong", `${count} · ${Math.round(count / partners.length * 100)}%`));
+    const label = make("span");
+    if (translate) uiMessage(label, name);
+    else {
+      label.textContent = name;
+      label.setAttribute("data-no-translate", "");
+    }
+    const share = count / total * 100;
+    heading.append(label, make("strong", `${count} · ${Math.round(share)}%`));
     const track = make("div", undefined, "sector-track");
-    const fill = make("div", undefined, "sector-fill");
-    fill.style.width = `${count / partners.length * 100}%`;
+    track.setAttribute("aria-hidden", "true");
+    const fill = make("div", undefined, style ? `sector-fill ${style}` : "sector-fill");
+    fill.style.width = `${share}%`;
     track.append(fill);
+    const row = make("div", undefined, "sector-row");
     row.append(heading, track);
     chart.append(row);
-  });
+  }
 }
+
+function renderAnalytics() {
+  const sectors = new Map();
+  for (const partner of partners) {
+    const sector = partner.sector || "";
+    sectors.set(sector, (sectors.get(sector) || 0) + 1);
+  }
+  const entries = Array.from(sectors, ([sector, count]) =>
+    ({name: sector || "Unspecified sector", count, translate: !sector})
+  ).sort((a, b) => b.count - a.count);
+  renderBars($("sector-chart"), entries, "Add partners to display sector analytics.");
+}
+
+function renderInternSectors() {
+  if (!placementAnalytics) return;
+  const period = $("analytics-month").value
+    ? `${$("analytics-year").value}-${$("analytics-month").value}`
+    : `${$("analytics-year").value}-`;
+  const totals = new Map();
+  for (const {month, sector, count} of placementAnalytics.activity) {
+    if (month.startsWith(period)) totals.set(sector, (totals.get(sector) || 0) + count);
+  }
+  const entries = Array.from(totals, ([sector, count]) =>
+    ({name: sector || "Unspecified sector", count, translate: !sector})
+  ).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  renderBars($("intern-sector-chart"), entries, "No intern assignments in this period.");
+}
+
+async function loadPlacementAnalytics() {
+  const user = window.MDHAuth?.user;
+  $("placement-analytics").hidden = !user || user.mustChangePassword;
+  if ($("placement-analytics").hidden) return;
+  const revision = ++analyticsRevision;
+  const current = () => window.MDHAuth?.user === user && revision === analyticsRevision;
+  const feedback = $("analytics-chart-feedback");
+  try {
+    const data = await api("GET", "analytics");
+    if (!current()) return;
+    feedback.hidden = true;
+    if (JSON.stringify(data) === JSON.stringify(placementAnalytics)) return;
+    placementAnalytics = data;
+    const thisYear = String(new Date().getFullYear());
+    const select = $("analytics-year");
+    const selected = select.value || thisYear;
+    const years = new Set([thisYear, ...data.activity.map(row => row.month.slice(0, 4))]);
+    select.replaceChildren(...[...years].sort().reverse().map(year => new Option(year, year)));
+    select.value = years.has(selected) ? selected : thisYear;
+    renderInternSectors();
+    renderBars($("occupancy-chart"), [
+      {name: "Occupied places", count: data.occupancy.occupied, translate: true},
+      {name: "Available places", count: data.occupancy.available, translate: true, style: "sector-fill-available"}
+    ], "No capacity in open positions.");
+  } catch (error) {
+    if (!current()) return;
+    uiMessage(feedback, "Could not load placement charts. {0}", () => translateUiError(error.message));
+    feedback.hidden = false;
+  }
+}
+
 function updateFilterOptions() {
   for (const [id,key] of [['filter-city','city'],['filter-sector','sector']]) {
     const select=$(id); const selected=select.value;
@@ -497,6 +565,16 @@ function exportCsv(filename, headers, rows) {
   downloadFile(filename, "\uFEFF" + csv, "text/csv;charset=utf-8");
 }
 function initialize() {
+  $("analytics-year").addEventListener("change", renderInternSectors);
+  const monthSelect = $("analytics-month");
+  monthSelect.append(uiMessage(new Option("", ""), "All months"));
+  for (let month = 0; month < 12; month++) {
+    const option = new Option("", String(month + 1).padStart(2, "0"));
+    monthSelect.append(uiMessage(option, "{0}", () =>
+      new Intl.DateTimeFormat(appLanguage, {month: "long", timeZone: "UTC"}).format(new Date(Date.UTC(2000, month)))
+    ));
+  }
+  monthSelect.addEventListener("change", renderInternSectors);
   document.addEventListener("click", event => {
     const trigger = event.target.closest("[data-page], [data-go]");
     if (trigger) showPage(trigger.dataset.page || trigger.dataset.go);
@@ -537,6 +615,14 @@ function initialize() {
   window.MDHClear=()=>{
     dataRevision++;
     renderedSnapshot = null;
+    analyticsRevision++;
+    placementAnalytics = null;
+    $("placement-analytics").hidden = true;
+    $("analytics-chart-feedback").hidden = true;
+    $("intern-sector-chart").replaceChildren();
+    $("occupancy-chart").replaceChildren();
+    $("analytics-year").replaceChildren();
+    $("analytics-month").value = "";
     window.MDHWorkbook?.clear();
     window.MDHPlacements?.clear();
     window.MDHStudentArchive?.clear();

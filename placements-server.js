@@ -38,16 +38,36 @@ function setupPlacements(db, log) {
       FROM positions p LEFT JOIN placements a ON a.positionId=p.id AND a.status='Active'
       GROUP BY p.id;
   `);
+  if (!db.prepare("PRAGMA table_info(placements)").all().some(column => column.name === "sector")) {
+    transact(db, () => db.exec(`
+      ALTER TABLE placements ADD COLUMN sector TEXT;
+      UPDATE placements SET sector = (
+        SELECT NULLIF(TRIM(b.sector), '') FROM positions p JOIN partners b ON b.id = p.partnerId
+        WHERE p.id = placements.positionId
+      );
+    `));
+  }
+  const sectorActivity = db.prepare(`
+    SELECT SUBSTR(startsOn, 1, 7) AS month, sector, COUNT(*) AS count
+    FROM placements
+    WHERE status IN ('Active', 'Completed')
+    GROUP BY month, sector ORDER BY month DESC
+  `);
+  const occupancy = db.prepare(`
+    SELECT COALESCE(SUM(assigned), 0) AS occupied,
+      COALESCE(SUM(openings), 0) AS available
+    FROM position_availability WHERE status = 'Open'
+  `);
   const student = db.prepare("SELECT * FROM students WHERE id=?");
   let archivedStudent;
   const position = db.prepare(`
-    SELECT p.*, partners.name AS partnerName FROM position_availability p
+    SELECT p.*, partners.name AS partnerName, NULLIF(TRIM(partners.sector), '') AS sector FROM position_availability p
     JOIN partners ON partners.id=p.partnerId WHERE p.id=?
   `);
   const active = db.prepare("SELECT id FROM placements WHERE studentId=? AND status='Active'");
   const insert = db.prepare(`
-    INSERT INTO placements(id,studentId,positionId,studentName,positionTitle,partnerName,startsOn,endsOn)
-    VALUES (?,?,?,?,?,?,?,?)
+    INSERT INTO placements(id,studentId,positionId,studentName,positionTitle,partnerName,startsOn,endsOn,sector)
+    VALUES (?,?,?,?,?,?,?,?,?)
   `);
   const get = db.prepare("SELECT * FROM placements WHERE id=?");
   const list = db.prepare(`
@@ -88,7 +108,7 @@ function setupPlacements(db, log) {
       if (p.status !== "Open" || !p.openings) return {code: 409, error: "This position has no available places."};
       const id = randomUUID();
       const name = s.firstName + " " + s.lastName;
-      insert.run(id, studentId, positionId, name, p.title, p.partnerName, startsOn, endsOn);
+      insert.run(id, studentId, positionId, name, p.title, p.partnerName, startsOn, endsOn, p.sector);
       log(actor, "Placement created", id, `${name} · ${p.title} · ${startsOn} – ${endsOn}`);
       return {code: 201, data: get.get(id)};
     });
@@ -107,7 +127,10 @@ function setupPlacements(db, log) {
     });
   }
 
-  return { list: () => list.all(), assign, changeStatus, forPartner };
+  return {
+    list: () => list.all(), assign, changeStatus, forPartner,
+    analytics: () => ({activity: sectorActivity.all(), occupancy: occupancy.get()})
+  };
 }
 
 module.exports = { setupPlacements, transact };

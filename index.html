@@ -196,7 +196,25 @@
           </div>
         </section>
 
-        <section id="analytics-page" class="page" hidden><div class="page-intro"><div><span class="kicker">INSIGHTS & PERFORMANCE</span><h1>Analytics</h1><p>See the distribution of your partner network and open roles.</p></div></div><div class="analytics-cards"><div class="panel analytics-stat"><span>Registered partners</span><strong id="analyticsPartnersCount">0</strong><small>Businesses in your network</small></div><div class="panel analytics-stat"><span>Job positions</span><strong id="analyticsPositionsCount">0</strong><small>Active role records</small></div><div class="panel analytics-stat"><span>Available places</span><strong id="analyticsOpeningsCount">0</strong><small>Unallocated internship places</small></div></div><div class="panel"><div class="panel-heading"><span class="kicker">NETWORK COMPOSITION</span><h2>Partners by sector</h2></div><div id="sector-chart" class="sector-chart"></div></div><div class="panel"><div class="panel-heading"><span class="kicker">DATA MANAGEMENT</span><h2>Backup and export</h2></div><p class="muted">Data is stored in the shared SQLite database on the server. Export backups regularly.</p><div class="toolbar"><button type="button" class="button secondary-button" id="import-local">↑ Import previous browser data</button><button type="button" class="button primary-button" id="export-json">↓ Export partners and positions JSON</button><button type="button" class="button secondary-button" id="export-partners-csv">↓ Partners CSV</button><button type="button" class="button secondary-button" id="export-positions-csv">↓ Positions CSV</button></div></div>
+        <section id="analytics-page" class="page" hidden><div class="page-intro"><div><span class="kicker">INSIGHTS & PERFORMANCE</span><h1>Analytics</h1><p>See the distribution of your partner network and open roles.</p></div></div><div class="analytics-cards"><div class="panel analytics-stat"><span>Registered partners</span><strong id="analyticsPartnersCount">0</strong><small>Businesses in your network</small></div><div class="panel analytics-stat"><span>Job positions</span><strong id="analyticsPositionsCount">0</strong><small>Active role records</small></div><div class="panel analytics-stat"><span>Available places</span><strong id="analyticsOpeningsCount">0</strong><small>Unallocated internship places</small></div></div><div class="panel"><div class="panel-heading"><span class="kicker">NETWORK COMPOSITION</span><h2>Partners by sector</h2></div><div id="sector-chart" class="sector-chart"></div></div>
+          <div id="placement-analytics" class="analytics-charts" hidden>
+            <section class="panel" aria-labelledby="intern-chart-title">
+              <h2 id="intern-chart-title">Intern assignments by sector</h2>
+              <p class="muted">Active and completed assignments by internship start date.</p>
+              <div class="analytics-filters">
+                <label>Year<select id="analytics-year"></select></label>
+                <label>Month<select id="analytics-month"></select></label>
+              </div>
+              <div id="intern-sector-chart" class="sector-chart" aria-live="polite"></div>
+            </section>
+            <section class="panel" aria-labelledby="occupancy-chart-title">
+              <h2 id="occupancy-chart-title">Capacity of open positions</h2>
+              <p class="muted">Current places occupied by active interns and places still available.</p>
+              <div id="occupancy-chart" class="sector-chart"></div>
+            </section>
+            <p id="analytics-chart-feedback" class="feedback" role="status" hidden></p>
+          </div>
+          <div class="panel"><div class="panel-heading"><span class="kicker">DATA MANAGEMENT</span><h2>Backup and export</h2></div><p class="muted">Data is stored in the shared SQLite database on the server. Export backups regularly.</p><div class="toolbar"><button type="button" class="button secondary-button" id="import-local">↑ Import previous browser data</button><button type="button" class="button primary-button" id="export-json">↓ Export partners and positions JSON</button><button type="button" class="button secondary-button" id="export-partners-csv">↓ Partners CSV</button><button type="button" class="button secondary-button" id="export-positions-csv">↓ Positions CSV</button></div></div>
         <section id="excel-panel" class="panel" hidden aria-labelledby="excel-title">
           <div class="panel-heading"><h2 id="excel-title">Excel import and export</h2></div>
           <p class="muted">Use the first worksheet. Keep the template headers and enter up to 200 rows per import.</p>

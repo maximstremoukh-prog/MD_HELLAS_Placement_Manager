@@ -191,6 +191,9 @@ const server = http.createServer(async (req,res) => {
         if (user.role === 'employee') return send(res, 403, {error:'Insufficient permissions'});
         return send(res, 200, auth.history.all());
       }
+      if (url.pathname === '/api/analytics' && req.method === 'GET') {
+        return send(res, 200, placements.analytics());
+      }
       if (url.pathname === '/api/placements' && req.method === 'GET') {
         return send(res, 200, placements.list());
       }

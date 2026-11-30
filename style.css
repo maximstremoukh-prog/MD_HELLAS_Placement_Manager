@@ -388,3 +388,31 @@ body.is-guest #excel-panel { display: none !important; }
   background: #fff1d9;
   color: #633b0f;
 }
+
+.analytics-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 20px;
+}
+.analytics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.analytics-filters label {
+  display: grid;
+  gap: 6px;
+}
+.analytics-filters select {
+  min-width: 7rem;
+}
+.sector-fill.sector-fill-available {
+  background: #167b6d;
+}
+.analytics-charts .sector-heading span {
+  overflow-wrap: anywhere;
+}
+.analytics-charts .sector-heading strong {
+  white-space: nowrap;
+}
