@@ -23,14 +23,14 @@
     <div class="auth-scene" aria-hidden="true"><div class="scene-grid"></div><div class="scene-orbit scene-a"></div><div class="scene-orbit scene-b"></div><div class="scene-core">✦</div><div class="scene-node node-a"></div><div class="scene-node node-b"></div></div>
     <div class="auth-layout"><div class="auth-story"><span class="scene-tag">MD HELLAS / 02.02</span><h2>Make every placement <em>count.</em></h2><p>Organise partner companies, manage opportunities and see the big picture — all in one place.</p><div class="scene-status"><span class="live-dot"></span> Secure workspace</div></div>
     <div class="auth-card"><div class="auth-card-top"><div class="auth-logo">M ✦</div><button type="button" id="auth-language-button" class="language-button" aria-controls="language-popover" aria-expanded="false">🌐 <span id="auth-language-current" data-no-translate>English</span> ⌄</button></div><h1>MD HELLAS</h1><p class="auth-subtitle">Placement Manager · Secure workspace</p>
-    <form id="auth-form"><h2 id="auth-heading">Sign in</h2><p id="auth-message" role="alert"></p>
+    <form id="auth-form"><h2 id="auth-heading">Sign in</h2><p id="auth-message" role="alert"></p><p id="maintenance-notice" class="maintenance-notice" role="status" hidden>The site is temporarily unavailable while maintenance or an update is in progress.</p>
       <label id="setup-key-label" hidden>Server setup key<input id="auth-setup-key" type="password" autocomplete="off"></label>
       <label id="auth-name-label" hidden>Full name<input id="auth-name" autocomplete="name"></label>
       <label>Email<input id="auth-email" type="email" required autocomplete="username"></label>
       <label for="auth-password">Password</label><div class="password-wrap"><input id="auth-password" type="password" required autocomplete="current-password" minlength="12" maxlength="128"><button type="button" id="password-visibility" aria-label="Show password" aria-pressed="false">◉</button></div><div id="password-meter" hidden><div class="meter-track"><span id="meter-fill"></span></div><small id="meter-label">12+ characters required</small></div>
       <button class="auth-submit" type="submit" id="auth-submit">Sign in</button>
       <button class="guest-entry" type="button" id="guest-entry">👁 Continue as visitor · View only</button>
-      <p class="guest-entry-note">Visitors can browse public company and vacancy information without an account. Editing requires staff sign-in.</p>
+      <p id="guest-entry-note" class="guest-entry-note">Visitors can browse public company and vacancy information without an account. Editing requires staff sign-in.</p>
     </form></div></div></div>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application sidebar">
@@ -75,6 +75,7 @@
           <div class="dashboard-section-links">
             <button type="button" id="dashboard-calendar-link" class="button secondary-button" data-go="placements" hidden>Internship calendar</button>
             <button type="button" id="dashboard-history-link" class="button secondary-button" data-go="history" hidden>Change history</button>
+            <button type="button" id="maintenance-toggle" class="button secondary-button" aria-pressed="false" hidden disabled>Enable maintenance mode</button>
           <button type="button" id="dashboard-reminders" class="button secondary-button" data-go="placements" hidden></button>
           </div>
           <div class="dashboard-grid"><div class="panel feature-panel"><div class="panel-heading"><span class="kicker">QUICK ACTIONS</span><h2>Keep things moving</h2></div><p>Build your placement network and keep every opportunity up to date.</p><div class="quick-actions"><button type="button" data-go="partners" class="quick-action"><span class="quick-icon purple">＋</span><span><strong>Register a partner</strong><small>Add a new business to your network</small></span><b>↗</b></button><button type="button" data-go="positions" class="quick-action"><span class="quick-icon coral">◇</span><span><strong>Create a position</strong><small>Connect a role to a partner</small></span><b>↗</b></button></div></div><div class="panel mini-panel"><div class="panel-heading"><span class="kicker">NETWORK HEALTH</span><h2>Live snapshot</h2></div><div class="metric-row"><span>Partners</span><b id="snapshot-partners">0</b></div><div class="metric-row"><span>Positions</span><b id="snapshot-positions">0</b></div><div class="metric-row"><span>Total places</span><b id="snapshot-openings">0</b></div><div class="info-banner">✦ Your figures update automatically when records change.</div></div></div>
@@ -213,7 +214,7 @@
             <button type="button" class="button secondary-button" id="excel-template">Download blank template</button>
             <button type="button" class="button secondary-button" id="excel-export">Export to Excel</button>
             <button type="button" class="button secondary-button" id="excel-check">Check file</button>
-            <button type="button" class="button primary-button" id="excel-import" disabled>Import into site</button>
+            <button type="button" class="button primary-button" id="excel-import">Import into site</button>
           </div>
           <p id="excel-feedback" class="feedback" role="status" aria-live="polite"></p>
           <ol id="excel-errors" hidden></ol>

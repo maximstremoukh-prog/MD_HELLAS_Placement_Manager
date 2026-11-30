@@ -4,7 +4,7 @@ const {randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash} = requi
 const COOKIE='mdh_session';
 const SESSION_MS=7*24*60*60*1000;
 const STAFF_ROLES=['owner','administrator','employee'];
-function setupAuth(db, setupKey) {
+function setupAuth(db, setupKey, maintenanceEnabled) {
   db.exec(`CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('developer','owner','administrator','employee')),
@@ -63,7 +63,7 @@ function setupAuth(db, setupKey) {
   async function handle(req,res,pathname,readBody){
     const method=req.method;
     if(method!=='GET' && !sameOrigin(req))return reply(res,403,{error:'Cross-origin request blocked'});
-    if(pathname==='/api/auth/status' && method==='GET')return reply(res,200,{needsSetup:count.get().n===0});
+    if(pathname==='/api/auth/status' && method==='GET')return reply(res,200,{needsSetup:count.get().n===0,maintenance:maintenanceEnabled()});
     if(pathname==='/api/auth/me' && method==='GET'){const u=current(req);return u?reply(res,200,{user:safe(u)}):reply(res,401,{error:'Sign in required'});}
     if(pathname==='/api/auth/setup' && method==='POST'){
       if(count.get().n!==0)return reply(res,403,{error:'Setup already completed'});
@@ -82,7 +82,11 @@ function setupAuth(db, setupKey) {
       const b=await readBody(req);const email=String(b.email||'').trim().toLowerCase(), ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',')[0];const key=ip+'|'+email.slice(0,254);
       if(!throttle(key))return reply(res,429,{error:'Too many attempts. Try again later.'});
       const row=byEmail.get(email);if(!row || !row.active || !verify(String(b.password||''),row.password_hash)){failed(key);return reply(res,401,{error:'Invalid email or password'});}
-      success(key);setSession(req,res,row.id);log(row.id,'login',row.id);return reply(res,200,{user:safe(row)});
+      success(key);
+      if (maintenanceEnabled() && row.role !== 'developer') {
+        return reply(res,503,{code:'MAINTENANCE',error:'The site is temporarily unavailable while maintenance or an update is in progress.'});
+      }
+      setSession(req,res,row.id);log(row.id,'login',row.id);return reply(res,200,{user:safe(row)});
     }
     const actor=current(req);if(!actor)return reply(res,401,{error:'Sign in required'});
     if(pathname==='/api/auth/logout' && method==='POST'){clearSession(req,res);return reply(res,200,{ok:true});}

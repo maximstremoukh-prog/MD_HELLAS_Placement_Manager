@@ -2,10 +2,60 @@
 (function(){
   const $=id=>document.getElementById(id);
   let user=null, boot=false, guest=false;
+  let maintenance = null;
+  let maintenanceSaving = false;
+  let maintenanceRevision = 0;
+
+  function paintMaintenance() {
+    $('maintenance-notice').hidden = maintenance !== true;
+    $('guest-entry').hidden = maintenance === true;
+    $('guest-entry-note').hidden = maintenance === true;
+    const button = $('maintenance-toggle');
+    button.hidden = user?.role !== 'developer' || user.mustChangePassword;
+    button.disabled = maintenance === null || maintenanceSaving;
+    button.setAttribute('aria-pressed', String(maintenance === true));
+    uiMessage(button, maintenance ? 'Disable maintenance mode' : 'Enable maintenance mode');
+  }
+
+  function applyMaintenance(enabled) {
+    maintenance = enabled;
+    if (enabled && (guest || (user && user.role !== 'developer'))) endSession();
+    paintMaintenance();
+  }
+
+  async function refreshStatus() {
+    const revision = maintenanceRevision;
+    const status = await request('status');
+    if (!maintenanceSaving && revision === maintenanceRevision) applyMaintenance(status.maintenance === true);
+    return status;
+  }
+
+  async function toggleMaintenance() {
+    if (user?.role !== 'developer' || maintenance === null || maintenanceSaving) return;
+    const actor = user;
+    maintenanceRevision++;
+    maintenanceSaving = true;
+    paintMaintenance();
+    try {
+      const result = await api('PUT', 'maintenance', {enabled: !maintenance});
+      if (actor === user) applyMaintenance(result.maintenance);
+    } catch (error) {
+      if (actor === user) notify('{0}', true, () => translateUiError(error.message));
+    } finally {
+      maintenanceSaving = false;
+      paintMaintenance();
+    }
+  }
   async function request(path,method='GET',body){
     const response=await fetch('/api/auth/'+path,{method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw Error(data.error||'Request failed');return data;
+    if (response.status === 503 && data.code === 'MAINTENANCE') applyMaintenance(true);
+    if (!response.ok) {
+      const error = Error(data.error || 'Request failed');
+      error.code = data.code;
+      throw error;
+    }
+    return data;
   }
   function show(message=''){
     $('auth-screen').hidden=false;
@@ -45,6 +95,7 @@
     window.MDHWorkbook?.clear();
     window.MDHWorkbook?.updateAccess();
     setStaffNavigation(!pending);
+    paintMaintenance();
     hide();
     if(pending){
       closePanels();
@@ -54,6 +105,7 @@
     }
   }
   function enterGuest(){
+    if (maintenance === true) return;
     user=null; guest=true;
     document.body.classList.remove('must-change-password');
     document.body.classList.add('is-guest');
@@ -73,11 +125,11 @@
   }
   async function guestToLogin(){
     guest=false;document.body.classList.remove('is-guest');$('visitor-bar').hidden=true;
-    window.MDHClear?.();try{const status=await request('status');setSetup(status.needsSetup);}catch{setSetup(false);}show();
+    window.MDHClear?.();try{const status=await refreshStatus();setSetup(status.needsSetup);}catch{setSetup(false);}show();
   }
   async function start(){
-    try {const r=await request('me');refreshUser(r.user);return true;}
-    catch {user=null;try{const s=await request('status');setSetup(s.needsSetup);show();}catch{show('Open this app from the Node server to sign in.');}return false;}
+    try {const r=await request('me');refreshUser(r.user);await refreshStatus().catch(()=>{});return Boolean(user);}
+    catch {user=null;try{const s=await refreshStatus();setSetup(s.needsSetup);show();}catch{show('Open this app from the Node server to sign in.');}return false;}
   }
   async function loadUsers(){
     const manager=user;
@@ -96,13 +148,14 @@
   document.addEventListener('DOMContentLoaded',()=>{
     // Remove legacy shared API keys from browser storage.
     sessionStorage.removeItem('md-hellas-key');
+    $('maintenance-toggle').addEventListener('click', toggleMaintenance);
     $('guest-entry').addEventListener('click',enterGuest);
     $('guest-login').addEventListener('click',guestToLogin);
     $('visitor-sign-in').addEventListener('click',guestToLogin);
     $('auth-form').addEventListener('submit',async e=>{e.preventDefault();$('auth-message').textContent='';const b={email:$('auth-email').value.trim(),password:$('auth-password').value};
       try{if(boot){b.name=$('auth-name').value.trim();b.setupKey=$('auth-setup-key').value;}
-        const r=await request(boot?'setup':'login','POST',b);refreshUser(r.user);$('auth-form').reset();if(!r.user.mustChangePassword)await window.MDHReload?.();
-      }catch(err){show(err.message);}
+        const r=await request(boot?'setup':'login','POST',b);refreshUser(r.user);$('auth-form').reset();if(r.user.role === 'developer') await refreshStatus().catch(()=>{});if(!r.user.mustChangePassword)await window.MDHReload?.();
+      }catch(err){show(err.code === 'MAINTENANCE' ? '' : err.message);}
     });
     $('auth-logout').addEventListener('click',async()=>{
       try { await request('logout','POST'); }
@@ -126,7 +179,8 @@
     $('create-user-form').reset();
     $('change-password-form').reset();
     setSetup(false);
+    paintMaintenance();
     show(message);
   }
-  window.MDHAuth={start, expire:()=>endSession('Session expired. Sign in again.'),get user(){return user;},get guest(){return guest;}};
+  window.MDHAuth={start, refreshStatus, maintenance:()=>applyMaintenance(true), expire:()=>endSession('Session expired. Sign in again.'),get user(){return user;},get guest(){return guest;}};
 })();

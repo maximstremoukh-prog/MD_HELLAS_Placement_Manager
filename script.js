@@ -14,6 +14,10 @@ async function api(method, resource, data) {
   if(window.MDHAuth?.guest && method!=='GET') throw Error('Visitor mode is read-only. Please sign in.');
   const response=await fetch('/api/'+(window.MDHAuth?.guest && resource==='data'?'public/data':resource),options);
   const body=await response.json().catch(()=>({}));
+  if (response.status === 503 && body.code === 'MAINTENANCE') {
+    if (user === window.MDHAuth?.user) window.MDHAuth?.maintenance();
+    throw Error(body.error);
+  }
   if(response.status===401){
     if(user && user===window.MDHAuth?.user) window.MDHAuth.expire();
     throw Error('Session expired. Sign in again.');
@@ -549,6 +553,10 @@ function initialize() {
   // Changes from other employees become visible without reloading the page.
   setInterval(() => { if (document.hidden) return;
     if (window.MDHAuth?.user || window.MDHAuth?.guest) loadFromServer();
+    const user = window.MDHAuth?.user;
+    if (!window.MDHAuth?.guest && (!user || user.role === "developer" || user.mustChangePassword)) {
+      window.MDHAuth?.refreshStatus().catch(() => {});
+    }
     if (!$("placements-page").hidden) window.MDHPlacements?.load();
     if (!$("history-page").hidden) window.MDHPlacements?.loadHistory();
   }, 15000);

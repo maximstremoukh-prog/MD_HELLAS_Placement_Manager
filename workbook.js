@@ -16,8 +16,7 @@ window.MDHWorkbook = (() => {
     }
   };
   const xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  const controls = ["students-excel-link", "excel-type", "excel-file", "excel-template", "excel-export", "excel-check"];
-  let reviewed = null;
+  const controls = ["students-excel-link", "excel-type", "excel-file", "excel-template", "excel-export", "excel-check", "excel-import"];
   let revision = 0;
 
   function feedback(message, error = false, ...args) {
@@ -28,12 +27,9 @@ window.MDHWorkbook = (() => {
 
   function busy(value) {
     for (const id of controls) $(id).disabled = value;
-    $("excel-import").disabled = value || !reviewed;
   }
 
-  function resetReview() {
-    reviewed = null;
-    $("excel-import").disabled = true;
+  function resetFeedback() {
     $("excel-errors").replaceChildren();
     $("excel-errors").hidden = true;
     feedback("");
@@ -41,7 +37,7 @@ window.MDHWorkbook = (() => {
 
   function clear() {
     revision++;
-    resetReview();
+    resetFeedback();
     $("excel-file").value = "";
     $("excel-panel").hidden = true;
     busy(false);
@@ -96,51 +92,56 @@ window.MDHWorkbook = (() => {
     if (current()) downloadFile(`md-hellas-${type}${template ? "-template" : ""}.xlsx`, contents, xlsxMime);
   }
 
-  async function checkFile(type, current) {
-    resetReview();
+  const invalidFileHint = "The Excel file contains errors. Click Check file for details.";
+
+  async function processFile(type, current, preview) {
+    resetFeedback();
     const file = $("excel-file").files[0];
     if (!file) return feedback("Choose an Excel file first.", true);
     const {headers, fields} = schemas[type];
-    const parsed = await window.MDHXlsx.read(file, headers);
-    if (!parsed.length) return feedback("The Excel worksheet has no data rows.", true);
+    let parsed;
+    try {
+      parsed = await window.MDHXlsx.read(file, headers);
+    } catch (error) {
+      if (!current()) return;
+      if (preview) throw error;
+      return feedback(invalidFileHint, true);
+    }
     if (!current()) return;
+    if (!parsed.length) {
+      return feedback(preview ? "The Excel worksheet has no data rows." : invalidFileHint, true);
+    }
     const rows = parsed.map(({rowNumber, values}) => ({
       ...Object.fromEntries(fields.map((field, index) => [field, values[index]])), rowNumber
     }));
-    const result = await api("POST", "workbook/import", {type, rows, preview: true});
+    const result = await api("POST", "workbook/import", {type, rows, preview});
     if (!current()) return;
-    showIssues(result.errors);
-    if (result.errors.length) return feedback("Correct the listed rows and check the file again.", true);
-    if (result.added > 0) reviewed = {type, rows};
-    feedback("Ready to import: {0} · Duplicates skipped: {1}", false, result.added, result.skipped);
-  }
-
-  async function importFile(_type, current) {
-    if (!reviewed) return;
-    const batch = reviewed;
-    resetReview();
-    const result = await api("POST", "workbook/import", {...batch, preview: false});
-    if (!current()) return;
-    showIssues(result.errors);
-    if (result.errors.length) return feedback("Correct the listed rows and check the file again.", true);
+    if (result.errors.length) {
+      if (!preview) return feedback(invalidFileHint, true);
+      showIssues(result.errors);
+      return feedback("Correct the listed rows and check the file again.", true);
+    }
+    if (preview) {
+      return feedback("Ready to import: {0} · Duplicates skipped: {1}", false, result.added, result.skipped);
+    }
     $("excel-file").value = "";
     feedback("Imported: {0} · Duplicates skipped: {1}", false, result.added, result.skipped);
     await loadFromServer();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("excel-type").addEventListener("change", resetReview);
-    $("excel-file").addEventListener("change", resetReview);
+    $("excel-type").addEventListener("change", resetFeedback);
+    $("excel-file").addEventListener("change", resetFeedback);
     $("students-excel-link").addEventListener("click", () => {
       $("excel-type").value = "students";
       $("excel-file").value = "";
-      resetReview();
+      resetFeedback();
       requestAnimationFrame(() => $("excel-panel").scrollIntoView({block: "start"}));
     });
     $("excel-template").addEventListener("click", () => run((type, current) => exportWorkbook(type, current, true)));
     $("excel-export").addEventListener("click", () => run((type, current) => exportWorkbook(type, current, false)));
-    $("excel-check").addEventListener("click", () => run(checkFile));
-    $("excel-import").addEventListener("click", () => run(importFile));
+    $("excel-check").addEventListener("click", () => run((type, current) => processFile(type, current, true)));
+    $("excel-import").addEventListener("click", () => run((type, current) => processFile(type, current, false)));
     updateAccess();
   });
 

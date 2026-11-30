@@ -50,7 +50,15 @@ const addPosition = db.prepare('INSERT INTO positions(id,partnerId,title,opening
 const editPosition = db.prepare('UPDATE positions SET partnerId=?,title=?,openings=?,status=?,specialization=? WHERE id=?');
 const removePosition = db.prepare('DELETE FROM positions WHERE id=?');
 const {setupAuth} = require('./auth-server');
-const auth = setupAuth(db, ACCESS_TOKEN);
+db.exec(`CREATE TABLE IF NOT EXISTS site_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  maintenance INTEGER NOT NULL CHECK (maintenance IN (0, 1))
+);
+INSERT OR IGNORE INTO site_settings VALUES (1, 0);`);
+const maintenanceSetting = db.prepare('SELECT maintenance FROM site_settings WHERE id = 1');
+const setMaintenance = db.prepare('UPDATE site_settings SET maintenance = ? WHERE id = 1');
+const maintenanceEnabled = () => Boolean(maintenanceSetting.get().maintenance);
+const auth = setupAuth(db, ACCESS_TOKEN, maintenanceEnabled);
 const students = require('./students-server').setupStudents(db, send, auth.log);
 const {setupPlacements, transact} = require('./placements-server');
 const placements = setupPlacements(db, auth.log);
@@ -129,6 +137,41 @@ const server = http.createServer(async (req,res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
+      const user = auth.current(req);
+      if (url.pathname === '/api/maintenance') {
+        if (!user) return send(res,401,{error:'Sign in required'});
+        if (user.role !== 'developer' || user.must_change) return send(res,403,{error:'Permission denied'});
+        if (req.method === 'GET') return send(res,200,{maintenance:maintenanceEnabled()});
+        if (req.method !== 'PUT') return send(res,405,{error:'Method not allowed'});
+        const origin = req.headers.origin;
+        if (origin && origin !== `https://${req.headers.host}` && origin !== `http://${req.headers.host}`) {
+          return send(res,403,{error:'Origin denied'});
+        }
+        const {enabled} = await readBody(req);
+        const actor = auth.current(req);
+        if (actor?.role !== 'developer' || actor.must_change) return send(res,403,{error:'Permission denied'});
+        if (typeof enabled !== 'boolean') return send(res,400,{error:'Invalid maintenance setting'});
+        transact(db, () => {
+          if (maintenanceEnabled() === enabled) return;
+          setMaintenance.run(Number(enabled));
+          auth.log(actor.id, enabled ? 'Maintenance mode enabled' : 'Maintenance mode disabled', null);
+        });
+        return send(res,200,{maintenance:maintenanceEnabled()});
+      }
+
+      const readAuthorizedBody = async (request) => {
+        const body = await readBody(request);
+        if (maintenanceEnabled() && user?.role !== 'developer') {
+          const error = Error('Maintenance started while reading the request');
+          error.code = 'MAINTENANCE';
+          throw error;
+        }
+        return body;
+      };
+      const accessRoute = ['/api/auth/status', '/api/auth/login', '/api/auth/logout'].includes(url.pathname);
+      if (maintenanceEnabled() && user?.role !== 'developer' && !accessRoute) {
+        return send(res,503,{code:'MAINTENANCE',error:'The site is temporarily unavailable while maintenance or an update is in progress.'});
+      }
       // Public, read-only presentation data. Never publish contact details,
       // email addresses, user accounts, or server configuration.
       if (url.pathname === '/api/public/data') {
@@ -137,8 +180,7 @@ const server = http.createServer(async (req,res) => {
         const publicPositions=allPositions.all().map(({id,partnerId,title,openings,status})=>({id,partnerId,title,openings,status}));
         return send(res,200,{partners:publicPartners,positions:publicPositions,mode:'guest'});
       }
-      if (url.pathname.startsWith('/api/auth/')) return await auth.handle(req,res,url.pathname,readBody);
-      const user = auth.current(req);
+      if (url.pathname.startsWith('/api/auth/')) return await auth.handle(req,res,url.pathname,accessRoute ? readBody : readAuthorizedBody);
       if(!user) return send(res,401,{error:'Sign in required'});
       if(user.must_change && url.pathname!=='/api/i18n-config') return send(res,403,{error:'Change your temporary password first'});
       if(req.method!=='GET') {
@@ -154,13 +196,13 @@ const server = http.createServer(async (req,res) => {
       }
       const placementRoute = url.pathname.match(/^\/api\/placements(?:\/([a-f0-9-]{36}))?$/);
       if (placementRoute && (placementRoute[1] ? req.method === 'PATCH' : req.method === 'POST')) {
-        const body = await readBody(req);
+        const body = await readAuthorizedBody(req);
         const result = placementRoute[1] ? placements.changeStatus(placementRoute[1], body.status, user.id)
           : placements.assign(body, user.id);
         return send(res, result.code, result.data ?? {error: result.error});
       }
       if (url.pathname === '/api/workbook/import' && req.method === 'POST') {
-        const body = await readBody(req);
+        const body = await readAuthorizedBody(req);
         const result = workbookImport(body, user.id);
         return send(res, result.error ? 400 : 200, result);
       }
@@ -174,14 +216,14 @@ const server = http.createServer(async (req,res) => {
         if (studentDeletion) {
           result = archive.deleteStudent(studentDeletion[1], user.id);
         } else {
-          const body = await readBody(req);
+          const body = await readAuthorizedBody(req);
           const [, id, action] = archiveRoute;
           result = action === 'archive' ? archive.archiveStudent(id, body, user.id) : archive.rateStudent(id, body, user.id);
         }
         return send(res, result.code, result.data ?? {error:result.error});
       }
       if (/^\/api\/students(?:\/|$)/.test(url.pathname)) {
-        return await students.handleStudents(req, res, url.pathname, readBody, user.id);
+        return await students.handleStudents(req, res, url.pathname, readAuthorizedBody, user.id);
       }
       if (url.pathname === '/api/i18n-config' && req.method === 'GET') {
         return send(res,200,{cloudEnabled:Boolean(TRANSLATION_KEY && TRANSLATION_REGION)});
@@ -189,7 +231,7 @@ const server = http.createServer(async (req,res) => {
 
       if (url.pathname === '/api/translate' && req.method === 'POST') {
         if (!TRANSLATION_KEY || !TRANSLATION_REGION) return send(res,503,{error:'Cloud translation has not been configured'});
-        const body = await readBody(req);
+        const body = await readAuthorizedBody(req);
         if (!body || typeof body.target !== 'string' || !/^[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,8})?$/.test(body.target)
           || !Array.isArray(body.texts) || body.texts.length > 60
           || body.texts.some(t=>typeof t!=='string' || t.length>250)) {
@@ -220,7 +262,7 @@ const server = http.createServer(async (req,res) => {
       if (entity === 'data' && req.method === 'GET' && !id) return send(res,200,{partners:allPartners.all(),positions:allPositions.all()});
       if (entity === 'import' && req.method === 'POST' && !id) {
         if(!['developer','owner'].includes(user.role)) return send(res,403,{error:'Insufficient permissions'});
-        const body=await readBody(req);
+        const body=await readAuthorizedBody(req);
         if (!Array.isArray(body.partners) || !Array.isArray(body.positions) || body.partners.length>20000 || body.positions.length>50000) return send(res,400,{error:'Invalid import data'});
         const existingPartnerIds = new Set(allPartners.all().map(x=>x.id));
         const existingPositionIds = new Set(allPositions.all().map(x=>x.id));
@@ -258,7 +300,7 @@ const server = http.createServer(async (req,res) => {
       if (req.method === 'DELETE' && user.role === 'employee') {
         return send(res,403,{error:'Only administrators can delete records'});
       }
-      const body = req.method === 'DELETE' ? null : await readBody(req);
+      const body = req.method === 'DELETE' ? null : await readAuthorizedBody(req);
       const result = transact(db, () => {
         const isPartner = entity === 'partners';
         const find = isPartner ? getPartner : getPosition;
@@ -300,6 +342,9 @@ const server = http.createServer(async (req,res) => {
     if(req.method==='HEAD') return res.end();
     fs.createReadStream(path.join(ROOT,file)).pipe(res);
   } catch (err) {
+    if (err.code === 'MAINTENANCE') {
+      return send(res,503,{code:'MAINTENANCE',error:'The site is temporarily unavailable while maintenance or an update is in progress.'});
+    }
     console.error(err);
     const invalid = /Invalid|Select|Openings|too large|existing|integer/.test(err.message);
     send(res,err.message==='Request too large'?413:invalid?400:500,{error:invalid?err.message:'Server error'});

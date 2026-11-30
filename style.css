@@ -375,3 +375,16 @@ body.is-guest #excel-panel { display: none !important; }
 
 .students-page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #student-archive-nav:not(.active) .nav-symbol { color: #8ce5f4; }
+
+.maintenance-notice {
+  padding: 12px 14px;
+  border: 1px solid #c48d44;
+  border-radius: 10px;
+  background: #362719;
+  color: #ffe1b7;
+}
+#maintenance-toggle[aria-pressed="true"] {
+  border-color: #c48d44;
+  background: #fff1d9;
+  color: #633b0f;
+}
