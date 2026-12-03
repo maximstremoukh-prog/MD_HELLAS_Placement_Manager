@@ -108,7 +108,8 @@
     if (saving) return;
     editingId = student.id;
     const form = $("student-form");
-    for (const input of form.querySelectorAll("input[name]")) input.value = student[input.name];
+    for (const input of form.querySelectorAll("input[name],textarea[name]")) input.value = student[input.name] || "";
+    window.MDHDocuments?.list("students",student.id);
     $("student-form-title").textContent = "Edit student";
     $("student-submit").textContent = "Save Changes";
     $("student-cancel").hidden = false;
@@ -128,6 +129,7 @@
     $("student-cancel").disabled = true;
     try {
       const saved = await api(id ? "PUT" : "POST", id ? `students/${id}` : "students", data);
+      try { await window.MDHDocuments.upload("students",saved.id); } catch(e) { alert("Student saved; document upload failed: "+e.message); }
       if (version !== requestVersion || user !== window.MDHAuth.user) return;
       setStudents([...students.filter(student => student.id !== saved.id), saved].sort(
         (a, b) => b.openPlaces - a.openPlaces || b.matches.length - a.matches.length ||

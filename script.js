@@ -112,11 +112,11 @@ function statusPill(position) {
 
 const pageLabels = {
   "student-archive": "Internship archive", placements: "Internship calendar", history: "Change history",
-  dashboard: "Dashboard", partners: "Partners", positions: "Job Positions", students: "Students / Interns", analytics: "Analytics",
+  applications: "Applications", dashboard: "Dashboard", partners: "Partners", positions: "Job Positions", students: "Students / Interns", analytics: "Analytics",
   "partners-table": "Partner Directory", "positions-table": "Position Directory", "openings-table": "Available Openings"
 };
 function showPage(name) {
-  if (['students','student-archive','placements','history'].includes(name) && (!window.MDHAuth?.user || window.MDHAuth.user.mustChangePassword)) return;
+  if (['students','student-archive','placements','history','applications'].includes(name) && (!window.MDHAuth?.user || window.MDHAuth.user.mustChangePassword)) return;
   if (name === 'history' && window.MDHAuth?.user?.role === 'employee') return;
   if(window.MDHAuth?.guest && name==='partners') name='partners-table';
   if(window.MDHAuth?.guest && name==='positions') name='positions-table';
@@ -141,10 +141,11 @@ function showPage(name) {
     renderAnalytics();
     loadPlacementAnalytics();
   }
-  if (name === "dashboard") window.MDHPlacements?.loadDashboardReminders();
+  if (name === "dashboard") {window.MDHPlacements?.loadDashboardReminders(); window.MDHDocuments?.count();}
   if (name === "student-archive") window.MDHStudentArchive?.load();
   if (name === "placements") window.MDHPlacements?.load();
   if (name === "history") window.MDHPlacements?.loadHistory();
+  if(name === "applications") window.MDHDocuments?.applications();
   if (name === "students") window.MDHStudents?.load();
   window.scrollTo(0,0);
 }
@@ -244,7 +245,7 @@ function beginPartnerEdit(id) {
   const partner = getPartner(id);
   if (!partner) return;
   editingPartnerId = String(id);
-  for (const field of ["name", "sector", "city", "contact", "email"]) {
+  for (const field of ["name", "sector", "city", "contact", "email", "notes"]) {
     $("partner-form").elements.namedItem(field).value = partner[field] || "";
   }
   $("partner-form-title").textContent = "Edit partner";
@@ -252,6 +253,7 @@ function beginPartnerEdit(id) {
   $("partner-cancel").hidden = false;
   setFeedback("partner-feedback", "Editing an existing partner.");
   showPage("partners");
+  window.MDHDocuments?.list("partners",id);
 }
 function beginPositionEdit(id) {
   const position = positions.find(p => String(p.id) === String(id));
@@ -275,9 +277,11 @@ async function savePartnerForm(event) {
   const data = {};
   for (const field of ['name','sector','city','contact','email']) data[field] = form.elements.namedItem(field).value.trim();
   if (Object.values(data).some(v => !v) || !form.reportValidity()) return;
+  data.notes=form.elements.notes.value;
   try {
     const old = editingPartnerId;
-    await api(old ? 'PUT' : 'POST', old ? 'partners/' + encodeURIComponent(old) : 'partners', data);
+    const saved=await api(old ? 'PUT' : 'POST', old ? 'partners/' + encodeURIComponent(old) : 'partners', data);
+    try { await window.MDHDocuments.upload("partners",saved.id); } catch(e) { alert("Partner saved; document upload failed: "+e.message); }
     resetPartnerForm();
     await loadFromServer();
     setFeedback('partner-feedback','Partner saved in SQLite.');
@@ -504,6 +508,7 @@ async function loadPlacementAnalytics() {
     feedback.hidden = true;
     if (JSON.stringify(data) === JSON.stringify(placementAnalytics)) return;
     placementAnalytics = data;
+    renderBars($("application-status-chart"), (data.applications||[]).map(r=>({name:r.status,count:r.count,translate:true})), "No applications yet.");
     const thisYear = String(new Date().getFullYear());
     const select = $("analytics-year");
     const selected = select.value || thisYear;
@@ -621,6 +626,7 @@ function initialize() {
     $("analytics-chart-feedback").hidden = true;
     $("intern-sector-chart").replaceChildren();
     $("occupancy-chart").replaceChildren();
+    $("application-status-chart").replaceChildren();
     $("analytics-year").replaceChildren();
     $("analytics-month").value = "";
     window.MDHWorkbook?.clear();

@@ -920,10 +920,12 @@ function renderLanguage() {
   const date=new Intl.DateTimeFormat(appLanguage === 'en' ? 'en-GB' : appLanguage, {
     day:'numeric', month:'short', year:'numeric'
   }).format(new Date());
-  if(dateLabel.textContent!==date) dateLabel.textContent=date;
+  if(dateLabel && dateLabel.textContent!==date) dateLabel.textContent=date;
   document.title = translateText("MD HELLAS | Placement Manager");
   document.documentElement.lang=appLanguage;
   document.documentElement.dir=/^(ar|he|fa|ur|ps|sd|ug|yi)$/.test(appLanguage) ? 'rtl' : 'ltr';
+  refreshCustomControls();
+  if(document.getElementById('public-language')) { document.title=translateText('Apply for an Internship'); languageObserver?.takeRecords(); return; }
   const header=document.querySelector('.language-menu-head strong');
   const subtitle=document.querySelector('.language-menu-head p');
   const search=document.getElementById('language-search');
@@ -980,6 +982,9 @@ async function selectLanguage(code) {
 let languageTrigger;
 function closeLanguage(){const popup=document.getElementById('language-popover');popup.hidden=true;for(const id of ['language-button','auth-language-button'])document.getElementById(id).setAttribute('aria-expanded','false');}
 function initializeLanguages(){
+  installCustomControls();
+  const publicSelect=document.getElementById('public-language');
+  if(publicSelect){ if(!LOCAL_LANGUAGES.has(appLanguage))appLanguage='en'; for(const code of preferredLanguages)publicSelect.add(new Option(nativeNames[code],code)); publicSelect.value=appLanguage; publicSelect.onchange=()=>{appLanguage=publicSelect.value;localStorage.setItem('md-hellas-language',appLanguage);renderLanguage();}; renderLanguage();languageObserver=new MutationObserver(renderMutations);languageObserver.observe(document.body,{subtree:true,characterData:true,childList:true});return;}
   const popup=document.getElementById('language-popover'); document.body.append(popup);
   const search=document.getElementById('language-search');
   for(const id of ['language-button','auth-language-button']){const toggle=document.getElementById(id);toggle.addEventListener('click',()=>{
@@ -996,8 +1001,7 @@ function initializeLanguages(){
   languageObserver=new MutationObserver(renderMutations);
   languageObserver.observe(document.body,{subtree:true,characterData:true,childList:true});
 }
-if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',initializeLanguages);
-else initializeLanguages();
+
 
 addInterfaceRows(placementCodes, `Enable maintenance mode|Wartungsmodus aktivieren|Включить режим обновления|Увімкнути режим оновлення|Ενεργοποίηση λειτουργίας συντήρησης|Activer le mode maintenance|Activar el modo de mantenimiento|Attiva la modalità manutenzione|Włącz tryb konserwacji|تفعيل وضع الصيانة|Bakım modunu aç|Включване на режим на поддръжка|Activează modul de mentenanță|开启维护模式
 Disable maintenance mode|Wartungsmodus deaktivieren|Выключить режим обновления|Вимкнути режим оновлення|Απενεργοποίηση λειτουργίας συντήρησης|Désactiver le mode maintenance|Desactivar el modo de mantenimiento|Disattiva la modalità manutenzione|Wyłącz tryb konserwacji|إيقاف وضع الصيانة|Bakım modunu kapat|Изключване на режим на поддръжка|Dezactivează modul de mentenanță|关闭维护模式
@@ -1016,3 +1020,61 @@ Unspecified sector|Branche nicht angegeben|Сектор не указан|Гал
 No intern assignments in this period.|Keine Praktikumszuweisungen in diesem Zeitraum.|За этот период назначений нет.|За цей період призначень немає.|Δεν υπάρχουν τοποθετήσεις σε αυτή την περίοδο.|Aucune affectation pendant cette période.|No hay asignaciones en este período.|Nessuna assegnazione in questo periodo.|Brak przydziałów w tym okresie.|لا توجد تعيينات في هذه الفترة.|Bu dönemde stajyer yerleştirmesi yok.|Няма разпределения през този период.|Nu există repartizări în această perioadă.|此时段没有实习安排。
 No capacity in open positions.|Keine Plätze in offenen Stellen.|В открытых вакансиях нет мест.|У відкритих вакансіях немає місць.|Δεν υπάρχουν θέσεις σε ανοιχτές αγγελίες.|Aucune place dans les postes ouverts.|No hay plazas en puestos abiertos.|Nessun posto nelle posizioni aperte.|Brak miejsc na otwartych stanowiskach.|لا توجد أماكن في الوظائف المفتوحة.|Açık pozisyonlarda kontenjan yok.|Няма места в отворените позиции.|Nu există locuri în pozițiile deschise.|开放岗位暂无名额。
 Could not load placement charts. {0}|Die Praktikumsdiagramme konnten nicht geladen werden. {0}|Не удалось загрузить графики стажировок. {0}|Не вдалося завантажити графіки стажувань. {0}|Δεν φορτώθηκαν τα γραφήματα τοποθετήσεων. {0}|Impossible de charger les graphiques des stages. {0}|No se pudieron cargar los gráficos de prácticas. {0}|Impossibile caricare i grafici dei tirocini. {0}|Nie udało się załadować wykresów staży. {0}|تعذر تحميل مخططات التدريب. {0}|Staj grafikleri yüklenemedi. {0}|Графиките за стажове не можаха да се заредят. {0}|Graficele stagiilor nu au putut fi încărcate. {0}|无法加载实习图表。{0}`);
+
+addInterfaceRows(placementCodes, `Apply for an Internship|Für ein Praktikum bewerben|Подать заявку на практику|Подати заявку на практику|Αίτηση για πρακτική άσκηση|Postuler à un stage|Solicitar prácticas|Candidarsi per un tirocinio|Złóż wniosek o staż|التقدم للتدريب|Staj başvurusu yap|Кандидатствайте за стаж|Aplică pentru un stagiu|申请实习
+Applications|Bewerbungen|Заявки|Заявки|Αιτήσεις|Candidatures|Solicitudes|Candidature|Wnioski|الطلبات|Başvurular|Кандидатури|Cereri|申请
+Student Applications|Studierendenbewerbungen|Заявки студентов|Заявки студентів|Αιτήσεις σπουδαστών|Candidatures étudiantes|Solicitudes de estudiantes|Candidature degli studenti|Wnioski studentów|طلبات الطلاب|Öğrenci başvuruları|Кандидатури на студенти|Cereri ale studenților|学生申请
+Search applications|Bewerbungen suchen|Поиск заявок|Пошук заявок|Αναζήτηση αιτήσεων|Rechercher des candidatures|Buscar solicitudes|Cerca candidature|Szukaj wniosków|بحث الطلبات|Başvuruları ara|Търсене на кандидатури|Caută cereri|搜索申请
+Comments & Notes|Kommentare und Notizen|Комментарии и заметки|Коментарі та нотатки|Σχόλια και σημειώσεις|Commentaires et notes|Comentarios y notas|Commenti e note|Komentarze i notatki|التعليقات والملاحظات|Yorumlar ve notlar|Коментари и бележки|Comentarii și note|评论和备注
+Upload Documents|Dokumente hochladen|Загрузить документы|Завантажити документи|Μεταφόρτωση εγγράφων|Téléverser des documents|Subir documentos|Carica documenti|Prześlij dokumenty|رفع المستندات|Belgeleri yükle|Качване на документи|Încarcă documente|上传文件
+Delete document|Dokument löschen|Удалить документ|Видалити документ|Διαγραφή εγγράφου|Supprimer le document|Eliminar documento|Elimina documento|Usuń dokument|حذف المستند|Belgeyi sil|Изтриване на документ|Șterge documentul|删除文件
+New|Neu|Новая|Нова|Νέα|Nouvelle|Nueva|Nuova|Nowy|جديد|Yeni|Нова|Nouă|新建
+Under Review|In Prüfung|На рассмотрении|На розгляді|Υπό εξέταση|En cours d’examen|En revisión|In esame|W trakcie rozpatrywania|قيد المراجعة|İnceleniyor|В процес на разглеждане|În evaluare|审核中
+Interview|Vorstellungsgespräch|Собеседование|Співбесіда|Συνέντευξη|Entretien|Entrevista|Colloquio|Rozmowa kwalifikacyjna|مقابلة|Mülakat|Интервю|Interviu|面试
+Accepted|Angenommen|Принята|Прийнята|Εγκρίθηκε|Acceptée|Aceptada|Accettata|Zaakceptowany|مقبول|Kabul edildi|Приета|Acceptată|已接受
+Rejected|Abgelehnt|Отклонена|Відхилена|Απορρίφθηκε|Refusée|Rechazada|Rifiutata|Odrzucony|مرفوض|Reddedildi|Отхвърлена|Respinsă|已拒绝
+Archived|Archiviert|В архиве|В архіві|Αρχειοθετήθηκε|Archivée|Archivada|Archiviata|Zarchiwizowany|مؤرشف|Arşivlendi|Архивирана|Arhivată|已归档
+Save status|Status speichern|Сохранить статус|Зберегти статус|Αποθήκευση κατάστασης|Enregistrer le statut|Guardar estado|Salva stato|Zapisz status|حفظ الحالة|Durumu kaydet|Запазване на статус|Salvează starea|保存状态
+Submit Application|Bewerbung absenden|Отправить заявку|Надіслати заявку|Υποβολή αίτησης|Envoyer la candidature|Enviar solicitud|Invia candidatura|Wyślij wniosek|إرسال الطلب|Başvuruyu gönder|Изпращане на кандидатура|Trimite cererea|提交申请
+Why should we choose you?|Warum sollten wir Sie auswählen?|Почему мы должны выбрать вас?|Чому ми маємо обрати вас?|Γιατί να σας επιλέξουμε;|Pourquoi devrions-nous vous choisir ?|¿Por qué deberíamos elegirte?|Perché dovremmo sceglierti?|Dlaczego mamy Cię wybrać?|لماذا ينبغي أن نختارك؟|Neden sizi seçmeliyiz?|Защо да изберем вас?|De ce să te alegem?|我们为什么应该选择你？
+Why do you want to intern with MD Hellas?|Warum möchten Sie ein Praktikum bei MD Hellas machen?|Почему вы хотите пройти практику в MD Hellas?|Чому ви хочете пройти практику в MD Hellas?|Γιατί θέλετε να κάνετε πρακτική στη MD Hellas;|Pourquoi souhaitez-vous faire un stage chez MD Hellas ?|¿Por qué quieres hacer prácticas en MD Hellas?|Perché vuoi fare un tirocinio presso MD Hellas?|Dlaczego chcesz odbyć staż w MD Hellas?|لماذا تريد التدريب لدى MD Hellas؟|Neden MD Hellas'ta staj yapmak istiyorsunuz?|Защо искате да стажувате в MD Hellas?|De ce vrei să faci un stagiu la MD Hellas?|为什么想在 MD Hellas 实习？`);
+
+addInterfaceRows(placementCodes, `Back to sign in|Zurück zur Anmeldung|Назад ко входу|Назад до входу|Επιστροφή στη σύνδεση|Retour à la connexion|Volver al inicio de sesión|Torna all'accesso|Wróć do logowania|العودة إلى تسجيل الدخول|Girişe dön|Назад към входа|Înapoi la autentificare|返回登录
+Tell us about yourself and upload your CV.|Erzählen Sie uns von sich und laden Sie Ihren Lebenslauf hoch.|Расскажите о себе и загрузите резюме.|Розкажіть про себе та завантажте резюме.|Πείτε μας για εσάς και ανεβάστε το βιογραφικό σας.|Présentez-vous et joignez votre CV.|Cuéntanos sobre ti y sube tu CV.|Parlaci di te e carica il CV.|Opowiedz o sobie i prześlij CV.|حدثنا عن نفسك وارفع سيرتك الذاتية.|Kendinizi tanıtın ve özgeçmişinizi yükleyin.|Разкажете за себе си и качете CV.|Prezintă-te și încarcă CV-ul.|介绍自己并上传简历。
+Group (or N/A)|Gruppe (oder nicht zutreffend)|Группа (или нет)|Група (або немає)|Ομάδα (ή δεν ισχύει)|Groupe (ou sans objet)|Grupo (o no aplica)|Gruppo (o non applicabile)|Grupa (lub nie dotyczy)|المجموعة (أو لا ينطبق)|Grup (veya yok)|Група (или неприложимо)|Grupă (sau nu se aplică)|小组（或不适用）
+Internship dates / duration|Praktikumszeitraum / Dauer|Даты / длительность практики|Дати / тривалість практики|Ημερομηνίες / διάρκεια πρακτικής|Dates / durée du stage|Fechas / duración de prácticas|Date / durata del tirocinio|Daty / czas trwania stażu|تواريخ / مدة التدريب|Staj tarihleri / süresi|Дати / продължителност на стажа|Date / durata stagiului|实习日期 / 时长
+CV (PDF or Word, max 5 MB)|Lebenslauf (PDF oder Word, max. 5 MB)|Резюме (PDF или Word, до 5 МБ)|Резюме (PDF або Word, до 5 МБ)|Βιογραφικό (PDF ή Word, έως 5 MB)|CV (PDF ou Word, 5 Mo max.)|CV (PDF o Word, máx. 5 MB)|CV (PDF o Word, max 5 MB)|CV (PDF lub Word, maks. 5 MB)|السيرة الذاتية (PDF أو Word، حتى 5 MB)|Özgeçmiş (PDF veya Word, en fazla 5 MB)|CV (PDF или Word, до 5 MB)|CV (PDF sau Word, max. 5 MB)|简历（PDF 或 Word，最多 5 MB）
+Application received. Reference: {0}|Bewerbung erhalten. Referenz: {0}|Заявка получена. Номер: {0}|Заявку отримано. Номер: {0}|Η αίτηση ελήφθη. Κωδικός: {0}|Candidature reçue. Référence : {0}|Solicitud recibida. Referencia: {0}|Candidatura ricevuta. Riferimento: {0}|Wniosek otrzymany. Numer: {0}|تم استلام الطلب. الرقم: {0}|Başvuru alındı. Referans: {0}|Кандидатурата е получена. Номер: {0}|Cerere primită. Referință: {0}|申请已收到。编号：{0}
+Matching open positions|Passende offene Stellen|Подходящие открытые вакансии|Відповідні відкриті вакансії|Αντίστοιχες ανοικτές θέσεις|Postes ouverts correspondants|Vacantes compatibles|Posizioni aperte compatibili|Pasujące wolne stanowiska|الوظائف الشاغرة المطابقة|Uygun açık pozisyonlar|Подходящи свободни позиции|Posturi vacante potrivite|匹配的开放岗位
+None|Keine|Нет|Немає|Καμία|Aucun|Ninguna|Nessuna|Brak|لا يوجد|Yok|Няма|Niciunul|无
+Applications by status|Bewerbungen nach Status|Заявки по статусам|Заявки за статусами|Αιτήσεις ανά κατάσταση|Candidatures par statut|Solicitudes por estado|Candidature per stato|Wnioski według statusu|الطلبات حسب الحالة|Duruma göre başvurular|Кандидатури по статус|Cereri după stare|按状态统计申请
+No applications yet.|Noch keine Bewerbungen.|Пока нет заявок.|Поки немає заявок.|Δεν υπάρχουν αιτήσεις ακόμη.|Aucune candidature pour le moment.|Aún no hay solicitudes.|Nessuna candidatura al momento.|Brak wniosków.|لا توجد طلبات بعد.|Henüz başvuru yok.|Все още няма кандидатури.|Nu există încă cereri.|暂无申请
+I agree to submit my information for internship assessment.|Ich stimme der Übermittlung meiner Daten zur Prüfung meiner Bewerbung zu.|Я согласен отправить данные для рассмотрения заявки.|Я погоджуюся на подання даних для розгляду заявки.|Συμφωνώ να υποβάλω τα στοιχεία μου για αξιολόγηση της αίτησης.|J’accepte de transmettre mes données pour l’évaluation de ma candidature.|Acepto enviar mis datos para evaluar mi solicitud.|Acconsento a inviare i miei dati per valutare la candidatura.|Zgadzam się przekazać dane do oceny wniosku.|أوافق على إرسال بياناتي لتقييم طلب التدريب.|Staj başvurumun değerlendirilmesi için bilgilerimi göndermeyi kabul ediyorum.|Съгласявам се да изпратя данните си за оценка на кандидатурата.|Sunt de acord să trimit datele pentru evaluarea cererii.|我同意提交个人信息以评估实习申请。
+MD Hellas staff will use your application and CV to assess your internship request. Do not include unnecessary sensitive information.|MD Hellas nutzt Ihre Bewerbung und Ihren Lebenslauf zur Prüfung Ihrer Anfrage. Geben Sie keine unnötigen sensiblen Daten an.|Сотрудники MD Hellas используют заявку и резюме для её оценки. Не указывайте лишние конфиденциальные данные.|Працівники MD Hellas використовують заявку та резюме для оцінки. Не вказуйте зайві конфіденційні дані.|Το προσωπικό της MD Hellas θα αξιολογήσει την αίτηση και το βιογραφικό σας. Μην συμπεριλάβετε περιττά ευαίσθητα στοιχεία.|MD Hellas utilisera votre candidature et votre CV pour évaluer votre demande. N’incluez pas de données sensibles inutiles.|MD Hellas utilizará tu solicitud y CV para evaluarla. No incluyas datos sensibles innecesarios.|MD Hellas userà la candidatura e il CV per valutare la richiesta. Non includere dati sensibili superflui.|MD Hellas wykorzysta wniosek i CV do oceny zgłoszenia. Nie podawaj zbędnych danych wrażliwych.|سيستخدم موظفو MD Hellas طلبك وسيرتك الذاتية لتقييمه. لا تدرج معلومات حساسة غير ضرورية.|MD Hellas başvurunuzu ve özgeçmişinizi değerlendirme için kullanacaktır. Gereksiz hassas bilgiler eklemeyin.|MD Hellas ще използва кандидатурата и CV за оценка. Не включвайте ненужни чувствителни данни.|MD Hellas va folosi cererea și CV-ul pentru evaluare. Nu include date sensibile inutile.|MD Hellas 将使用申请和简历评估实习请求。请勿提供不必要的敏感信息。`);
+
+addInterfaceRows(placementCodes, `Phone|Telefon|Телефон|Телефон|Τηλέφωνο|Téléphone|Teléfono|Telefono|Telefon|الهاتف|Telefon|Телефон|Telefon|电话
+Maximum file size: 5 MB|Maximale Dateigröße: 5 MB|Максимальный размер файла: 5 МБ|Максимальний розмір файлу: 5 МБ|Μέγιστο μέγεθος αρχείου: 5 MB|Taille maximale : 5 Mo|Tamaño máximo: 5 MB|Dimensione massima: 5 MB|Maksymalny rozmiar: 5 MB|الحد الأقصى لحجم الملف: 5 MB|Maksimum dosya boyutu: 5 MB|Максимален размер: 5 MB|Dimensiune maximă: 5 MB|文件最大为 5 MB`);
+
+
+
+addInterfaceRows(placementCodes, `Choose file|Datei auswählen|Выбрать файл|Вибрати файл|Επιλογή αρχείου|Choisir un fichier|Elegir archivo|Scegli file|Wybierz plik|اختر ملفًا|Dosya seç|Избери файл|Alege fișierul|选择文件
+Choose files|Dateien auswählen|Выбрать файлы|Вибрати файли|Επιλογή αρχείων|Choisir des fichiers|Elegir archivos|Scegli file|Wybierz pliki|اختر ملفات|Dosyaları seç|Избери файлове|Alege fișierele|选择多个文件
+No file chosen|Keine Datei ausgewählt|Файл не выбран|Файл не вибрано|Δεν επιλέχθηκε αρχείο|Aucun fichier sélectionné|Ningún archivo seleccionado|Nessun file selezionato|Nie wybrano pliku|لم يتم اختيار ملف|Dosya seçilmedi|Няма избран файл|Niciun fișier selectat|未选择文件`);
+const customFiles=[];
+function installCustomControls(){
+ for(const input of document.querySelectorAll('input[type=file]')){
+  const wrap=document.createElement('span');wrap.className='localized-file';
+  const caption=document.createElement('span');caption.className='file-caption';caption.dataset.noTranslate='';
+  const names=document.createElement('span');names.className='file-names';names.dataset.noTranslate='';
+  input.before(wrap);wrap.append(input,caption,names);customFiles.push({input,caption,names});
+  input.addEventListener('change',refreshCustomControls);input.form?.addEventListener('reset',()=>setTimeout(refreshCustomControls,0));
+ }
+ const month=document.getElementById('placement-month');if(month){
+  const display=document.createElement('span');display.className='localized-month';display.dataset.noTranslate='';month.before(display);display.append(month);const label=document.createElement('span');label.className='month-caption';display.append(label);
+  const update=()=>{const v=month.value;label.textContent=v?new Intl.DateTimeFormat(appLanguage,{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(v+'-01T00:00:00Z')):translateText('Calendar month');};
+  month.addEventListener('change',update);month.addEventListener('input',update);setInterval(()=>{if(!display.hidden&&display.getClientRects().length)update();},500);display.updateMonth=update;
+ }
+}
+function refreshCustomControls(){for(const {input,caption,names} of customFiles){caption.textContent=translateText(input.multiple?'Choose files':'Choose file');names.textContent=input.files.length?Array.from(input.files,f=>f.name).join(', '):translateText('No file chosen');}document.querySelector('.localized-month')?.updateMonth?.();}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',initializeLanguages);
+else initializeLanguages();

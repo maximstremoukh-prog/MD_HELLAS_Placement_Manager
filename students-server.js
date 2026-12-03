@@ -113,6 +113,7 @@ function setupStudents(db, send, log) {
     const result = transact(db, () => {
       if (!creating && !findActive().get(studentId)) return {changes:0};
       const written = (creating ? insert : update).run(...Object.values(student), studentId);
+      if(written.changes && typeof body.notes==='string') db.prepare('UPDATE students SET notes=? WHERE id=?').run(body.notes.slice(0,10000),studentId);
       if (written.changes) log(actor, creating ? "Student created" : "Student updated", studentId, student.firstName + " " + student.lastName);
       return written;
     });

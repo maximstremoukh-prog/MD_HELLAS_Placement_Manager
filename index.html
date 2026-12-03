@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#10172b">
   <title>MD HELLAS | Placement Manager</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261203fix">
   <script src="countries.js" defer></script>
-  <script src="i18n.js" defer></script>
+  <script src="i18n.js?v=20261203fix" defer></script>
   <script src="auth.js" defer></script>
   <script src="script.js" defer></script>
   <script src="students.js" defer></script>
@@ -16,7 +16,7 @@
   <script src="placements.js" defer></script>
   <script src="jszip.min.js" defer></script>
   <script src="workbook-xlsx.js" defer></script>
-  <script src="workbook.js" defer></script>
+  <script src="workbook.js" defer></script><script src="applications.js" defer></script>
 </head>
 <body>
   <div id="auth-screen" class="auth-screen">
@@ -30,7 +30,7 @@
       <label for="auth-password">Password</label><div class="password-wrap"><input id="auth-password" type="password" required autocomplete="current-password" minlength="12" maxlength="128"><button type="button" id="password-visibility" aria-label="Show password" aria-pressed="false">◉</button></div><div id="password-meter" hidden><div class="meter-track"><span id="meter-fill"></span></div><small id="meter-label">12+ characters required</small></div>
       <button class="auth-submit" type="submit" id="auth-submit">Sign in</button>
       <button class="guest-entry" type="button" id="guest-entry">👁 Continue as visitor · View only</button>
-      <p id="guest-entry-note" class="guest-entry-note">Visitors can browse public company and vacancy information without an account. Editing requires staff sign-in.</p>
+      <a class="guest-entry" id="apply-entry" href="/apply.html">Apply for an Internship</a><p id="guest-entry-note" class="guest-entry-note">Visitors can browse public company and vacancy information without an account. Editing requires staff sign-in.</p>
     </form></div></div></div>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application sidebar">
@@ -40,7 +40,7 @@
         <button type="button" class="nav-btn active" data-page="dashboard" aria-current="page"><span class="nav-symbol">◈</span> Dashboard</button>
         <button type="button" class="nav-btn" data-page="partners"><span class="nav-symbol">▦</span> Partners</button>
         <button type="button" class="nav-btn" data-page="positions"><span class="nav-symbol">◇</span> Job Positions</button>
-        <button type="button" id="students-nav" class="nav-btn" data-page="students" hidden><span class="nav-symbol" aria-hidden="true">♙</span> Students / Interns</button>
+        <button type="button" id="applications-nav" class="nav-btn" data-page="applications" hidden>Applications</button><button type="button" id="students-nav" class="nav-btn" data-page="students" hidden><span class="nav-symbol" aria-hidden="true">♙</span> Students / Interns</button>
         <button type="button" class="nav-btn" data-page="analytics"><span class="nav-symbol">▥</span> Analytics</button>
         <button type="button" id="placements-nav" class="nav-btn" data-page="placements" hidden><span class="nav-symbol" aria-hidden="true">▦</span> Internship calendar</button>
         <button type="button" id="history-nav" class="nav-btn" data-page="history" hidden><span class="nav-symbol" aria-hidden="true">◷</span> Change history</button>
@@ -63,7 +63,7 @@
   <form id="create-user-form" class="auth-inline-form"><input name="name" placeholder="Full name" required minlength="2"><input name="email" placeholder="Email" type="email" required><select name="role" id="new-user-role"></select><input name="password" placeholder="Temporary password (12+ chars)" type="password" minlength="12" required autocomplete="new-password"><button type="submit">Create account</button></form>
   <p id="team-feedback" role="status"></p><div id="users-table"></div></div>
   <div id="change-password-panel" class="auth-panel" hidden><h2>Change password</h2><form id="change-password-form" class="auth-inline-form"><input name="oldPassword" type="password" placeholder="Current password" required><input name="newPassword" type="password" placeholder="New password (12+ chars)" minlength="12" required><button>Save new password</button></form><p id="password-feedback" role="status"></p></div>
-      <div id="server-banner" class="server-banner" hidden role="alert"></div><main>
+      <div id="server-banner" class="server-banner" hidden role="alert"></div><main><section id="applications-page" class="page" hidden><div class="panel"><h2>Student Applications</h2><input id="application-search" placeholder="Search applications"><div id="applications-list"></div></div></section>
         <section id="dashboard-page" class="page">
           <div class="hero"><div class="hero-copy"><span class="eyebrow">✦ PLACEMENT CONTROL CENTER</span><h1>Make every placement <em>count.</em></h1><p>Organise partner companies, manage opportunities and see the big picture — all in one place.</p><div class="hero-actions"><button type="button" class="button light-button" data-go="partners">+ Add Partner</button><button type="button" class="button ghost-button" data-go="positions">Explore Positions ↗</button></div></div><div class="hero-art" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="hero-glyph">✳</span><span class="art-badge">MD / 26</span></div></div>
           <div class="section-heading"><div><span class="kicker">AT A GLANCE</span><h2>Workspace overview</h2></div><span class="muted">Select a card to view its full table ↗</span></div>
@@ -73,7 +73,7 @@
             <button type="button" class="stat-card card-mint dashboard-link" data-go="openings-table"><span class="stat-top"><span class="stat-icon">✳</span><span class="stat-arrow">↗</span></span><span class="stat-label">Available Openings</span><strong id="openingsCount">0</strong><span class="stat-bottom">View available places <span>→</span></span></button>
           </div>
           <div class="dashboard-section-links">
-            <button type="button" id="dashboard-calendar-link" class="button secondary-button" data-go="placements" hidden>Internship calendar</button>
+            <button type="button" id="dashboard-applications-link" class="button secondary-button" data-go="applications" hidden>Applications <span id="new-applications-count"></span></button><button type="button" id="dashboard-calendar-link" class="button secondary-button" data-go="placements" hidden>Internship calendar</button>
             <button type="button" id="dashboard-history-link" class="button secondary-button" data-go="history" hidden>Change history</button>
             <button type="button" id="maintenance-toggle" class="button secondary-button" aria-pressed="false" hidden disabled>Enable maintenance mode</button>
           <button type="button" id="dashboard-reminders" class="button secondary-button" data-go="placements" hidden></button>
@@ -83,7 +83,7 @@
 
         <section id="partners-page" class="page" hidden>
           <div class="page-intro"><div><span class="kicker">COMPANY NETWORK</span><h1>Partner Businesses</h1><p>Keep your contacts and organisations organised.</p></div><button type="button" class="button secondary-button" data-go="partners-table">View directory ↗</button></div>
-          <div class="panel"><div class="panel-heading"><span class="kicker">PARTNER DETAILS</span><h2 id="partner-form-title">Add a new partner</h2></div><form id="partner-form" class="form-grid"><label>Business Name<input id="p-name" name="name" placeholder="e.g. Acme Studios" maxlength="120" required></label><label>Business Sector<input id="p-sector" name="sector" placeholder="e.g. Technology" maxlength="120" required></label><label>City<input id="p-city" name="city" placeholder="e.g. Heraklion" maxlength="120" required></label><label>Contact Person<input id="p-contact" name="contact" placeholder="e.g. Maria Papadaki" maxlength="120" required></label><label class="wide-field">Email Address<input id="p-email" type="email" name="email" placeholder="name@example.com" maxlength="254" required></label><div class="form-actions"><button type="submit" class="button primary-button" id="partner-submit">+ Add Partner</button><button type="button" class="button subtle-button" id="partner-cancel" hidden>Cancel editing</button></div></form><p class="feedback" id="partner-feedback" role="status" aria-live="polite"></p></div>
+          <div class="panel"><div class="panel-heading"><span class="kicker">PARTNER DETAILS</span><h2 id="partner-form-title">Add a new partner</h2></div><form id="partner-form" class="form-grid"><label>Business Name<input id="p-name" name="name" placeholder="e.g. Acme Studios" maxlength="120" required></label><label>Business Sector<input id="p-sector" name="sector" placeholder="e.g. Technology" maxlength="120" required></label><label>City<input id="p-city" name="city" placeholder="e.g. Heraklion" maxlength="120" required></label><label>Contact Person<input id="p-contact" name="contact" placeholder="e.g. Maria Papadaki" maxlength="120" required></label><label class="wide-field">Email Address<input id="p-email" type="email" name="email" placeholder="name@example.com" maxlength="254" required></label><label class="wide-field">Comments &amp; Notes<textarea name="notes" maxlength="10000"></textarea></label><label>Upload Documents<input type="file" id="partners-docs" accept=".pdf,.doc,.docx" multiple></label><div id="partners-doc-list"></div><div class="form-actions"><button type="submit" class="button primary-button" id="partner-submit">+ Add Partner</button><button type="button" class="button subtle-button" id="partner-cancel" hidden>Cancel editing</button></div></form><p class="feedback" id="partner-feedback" role="status" aria-live="polite"></p></div>
           <div class="panel"><div class="panel-heading space-between"><div><span class="kicker">RECENTLY REGISTERED</span><h2>Partners</h2></div><span class="count-badge" id="partner-list-count">0 records</span></div><div id="partners-list" class="item-list"></div></div>
         </section>
 
@@ -106,7 +106,7 @@
               <label>Group<input name="group" maxlength="100" required></label>
               <label>Internship duration<input name="duration" maxlength="100" placeholder="e.g. 4 weeks" required></label>
               <div class="form-actions">
-                <button type="submit" class="button primary-button" id="student-submit">Add student</button>
+                <label>Comments &amp; Notes<textarea name="notes" maxlength="10000"></textarea></label><label>Upload Documents<input type="file" id="students-docs" accept=".pdf,.doc,.docx" multiple></label><div id="students-doc-list"></div><button type="submit" class="button primary-button" id="student-submit">Add student</button>
                 <button type="button" class="button subtle-button" id="student-cancel" hidden>Cancel editing</button>
               </div>
             </form>
@@ -210,7 +210,7 @@
             <section class="panel" aria-labelledby="occupancy-chart-title">
               <h2 id="occupancy-chart-title">Capacity of open positions</h2>
               <p class="muted">Current places occupied by active interns and places still available.</p>
-              <div id="occupancy-chart" class="sector-chart"></div>
+              <div id="occupancy-chart" class="sector-chart"></div><h2>Applications by status</h2><div id="application-status-chart" class="sector-chart"></div>
             </section>
             <p id="analytics-chart-feedback" class="feedback" role="status" hidden></p>
           </div>

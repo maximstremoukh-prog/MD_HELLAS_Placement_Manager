@@ -63,6 +63,7 @@ const students = require('./students-server').setupStudents(db, send, auth.log);
 const {setupPlacements, transact} = require('./placements-server');
 const placements = setupPlacements(db, auth.log);
 const archive = require("./student-archive-server").setupStudentArchive(db, auth.log);
+const applications = require("./applications-server")(db,send,auth.log,students);
 const allPositions = db.prepare('SELECT * FROM position_availability ORDER BY title COLLATE NOCASE');
 const getPosition = db.prepare('SELECT * FROM position_availability WHERE id=?');
 if(!ACCESS_TOKEN && db.prepare('SELECT COUNT(*) AS n FROM users').get().n===0){
@@ -174,6 +175,7 @@ const server = http.createServer(async (req,res) => {
       }
       // Public, read-only presentation data. Never publish contact details,
       // email addresses, user accounts, or server configuration.
+      if (url.pathname === '/api/public/applications') return applications(req,res,url,user,()=>!maintenanceEnabled());
       if (url.pathname === '/api/public/data') {
         if (req.method !== 'GET') return send(res,405,{error:'Read-only public endpoint'});
         const publicPartners=allPartners.all().map(({id,name,sector,city})=>({id,name,sector,city}));
@@ -187,12 +189,13 @@ const server = http.createServer(async (req,res) => {
         const origin=req.headers.origin;
         if(origin && new URL(origin).host!==req.headers.host) return send(res,403,{error:'Origin denied'});
       }
+      if (/^\/api\/(applications|documents)(\/|$)/.test(url.pathname)) return applications(req,res,url,user,()=>!maintenanceEnabled()||user.role==='developer');
       if (url.pathname === '/api/history' && req.method === 'GET') {
         if (user.role === 'employee') return send(res, 403, {error:'Insufficient permissions'});
         return send(res, 200, auth.history.all());
       }
       if (url.pathname === '/api/analytics' && req.method === 'GET') {
-        return send(res, 200, placements.analytics());
+        return send(res, 200, {...placements.analytics(), applications:db.prepare("SELECT status, COUNT(*) AS count FROM applications GROUP BY status").all()});
       }
       if (url.pathname === '/api/placements' && req.method === 'GET') {
         return send(res, 200, placements.list());
@@ -315,7 +318,8 @@ const server = http.createServer(async (req,res) => {
             return {code:409, data:{error:'Close the active placements before deleting this record.'}};
           }
           (isPartner ? removePartner : removePosition).run(id);
-          auth.log(user.id, label + ' deleted', id, original.name ?? original.title);
+          if(isPartner && typeof body.notes==='string') db.prepare('UPDATE partners SET notes=? WHERE id=?').run(body.notes.slice(0,10000),recordId);
+        auth.log(user.id, label + ' deleted', id, original.name ?? original.title);
           return {code:200, data:{ok:true}};
         }
         const data = isPartner ? validatePartner(body) : validatePosition(body);
@@ -332,13 +336,14 @@ const server = http.createServer(async (req,res) => {
         } else {
           editPosition.run(data.partnerId,data.title,data.openings,data.status,data.specialization ?? original.specialization,id);
         }
+        if(isPartner && typeof body.notes==='string') db.prepare('UPDATE partners SET notes=? WHERE id=?').run(body.notes.slice(0,10000),recordId);
         auth.log(user.id, label + (id ? ' updated' : ' created'), recordId, data.name ?? data.title);
         return {code:id ? 200 : 201, data:find.get(recordId)};
       });
       return send(res,result.code,result.data);
     }
     if(req.method!=='GET' && req.method!=='HEAD') return send(res,405,{error:'Method not allowed'});
-    const permitted = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/auth.js':'auth.js','/i18n.js':'i18n.js','/countries.js':'countries.js','/ui-v22.js':'ui-v22.js','/students.js':'students.js','/student-archive.js':'student-archive.js','/workbook.js':'workbook.js','/placements.js':'placements.js','/workbook-xlsx.js':'workbook-xlsx.js','/jszip.min.js':'jszip.min.js'};
+    const permitted = {'/apply.html':'apply.html','/applications.js':'applications.js','/apply.js':'apply.js','/':'index.html','/index.html':'index.html','/style.css':'style.css','/script.js':'script.js','/auth.js':'auth.js','/i18n.js':'i18n.js','/countries.js':'countries.js','/ui-v22.js':'ui-v22.js','/students.js':'students.js','/student-archive.js':'student-archive.js','/workbook.js':'workbook.js','/placements.js':'placements.js','/workbook-xlsx.js':'workbook-xlsx.js','/jszip.min.js':'jszip.min.js'};
     const file = permitted[url.pathname];
     if(!file) return send(res,404,{error:'Not found'});
     res.writeHead(200, {'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});

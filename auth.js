@@ -9,6 +9,7 @@
   function paintMaintenance() {
     $('maintenance-notice').hidden = maintenance !== true;
     $('guest-entry').hidden = maintenance === true;
+    $('apply-entry').hidden = maintenance === true;
     $('guest-entry-note').hidden = maintenance === true;
     const button = $('maintenance-toggle');
     button.hidden = user?.role !== 'developer' || user.mustChangePassword;
@@ -68,6 +69,9 @@
   function closePanels(){$('team-panel').hidden=true;$('change-password-panel').hidden=true;}
   function setStaffNavigation(visible) {
     $('student-archive-nav').hidden = !visible;
+    $('applications-nav').hidden = !visible;
+    $('dashboard-applications-link').hidden = !visible;
+    if(!visible) for(const id of ['applications-list','partners-doc-list','students-doc-list']) $(id).replaceChildren();
     $('students-archive-link').hidden = !visible;
     $('placements-nav').hidden = !visible;
     $('dashboard-calendar-link').hidden = !visible;
